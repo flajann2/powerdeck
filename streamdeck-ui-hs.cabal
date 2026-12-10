@@ -1,10 +1,10 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.33.0.
+-- This file has been generated from package.yaml by hpack version 0.37.0.
 --
 -- see: https://github.com/sol/hpack
 --
--- hash: 947b3e87d3df8f862de997b8aae0ecc31fb1aa9a71a21839dae9fd995f624f63
+-- hash: d6e7c3e9fc5c904194c5e2070b799cdddadeacf1a389796583db3a8e0f02d2b4
 
 name:           streamdeck-ui-hs
 version:        0.0.0.0
@@ -28,6 +28,7 @@ source-repository head
 library
   exposed-modules:
       Lib
+      StreamDeck
   other-modules:
       Paths_streamdeck_ui_hs
   hs-source-dirs:

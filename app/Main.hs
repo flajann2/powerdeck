@@ -1,6 +1,6 @@
 module Main where
 
-import Lib
+import StreamDeck
 
 main :: IO ()
 main = someFunc

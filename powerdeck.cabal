@@ -49,6 +49,7 @@ library
                      PowerDeck.Command
                      PowerDeck.Daemon
                      PowerDeck.Deck
+                     PowerDeck.Gallery
                      PowerDeck.HID
                      PowerDeck.Image
                      PowerDeck.Image.Cairo

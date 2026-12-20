@@ -19,6 +19,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory (removeFile)
+import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
 import System.Process (readProcess)
 import System.Timeout (timeout)
 import Test.Hspec hiding (Spec)
@@ -47,7 +48,7 @@ main = do
       forM_ (M.toList (M.fromListWith (flip (<>)) [((w !! 0, w !! 1), [unwords (drop 2 w)]) | l <- golden, let w = words l])) $
         \((pid, what), expected) -> it (pid <> " " <> what) $ do
           let spec = maybe (error "unknown deck") id (specFor (read pid))
-          map render (perform spec what) `shouldBe` map tidied expected
+          map render (perform spec what) `shouldBe` expected
 
     describe "input" $ do
       it "reports only what changed" $ do
@@ -188,6 +189,13 @@ main = do
           threadDelay 1150000 >> putMVar input (down 0) >> threadDelay 100000
         brights sent `shouldBe` [80, 8, 80]
         notes `shouldBe` [NowShowing 1]
+      it "carries on when the deck refuses to change its brightness" $ do
+        (t, sent, _) <- fake 0
+        notes <- newIORef []
+        let stubborn = t { writeFeature = \_ -> throwIO (Refused "feature write" "Pipe error") }
+        _ <- timeout 300000 (runDeck originalV2 stubborn (serve (\n -> atomicModifyIORef'_ notes (n :)) retry 1 (two Nothing)))
+        map fst . images <$> readIORef sent >>= (`shouldContain` [0])
+        readIORef notes >>= (`shouldSatisfy` any (\case { NoBrightness _ -> True; _ -> False }))
       it "runs commands, and says when it cannot" $ do
         let file = "dist-newstyle/ran me"
         _ <- try (removeFile file) :: IO (Either IOException ())
@@ -239,18 +247,17 @@ main = do
         (t, _, input) <- fake 0
         r <- timeout 2000000 . try $ runDeck originalV2 t (\_ -> putMVar input Nothing >> threadDelay 10000000)
         case r of
-          Just (Left (Disconnected _)) -> pure ()
-          _ -> expectationFailure "expected Disconnected"
+          Just (Left (Refused _ _)) -> pure ()
+          _ -> expectationFailure "expected Refused"
+      forM_ [("asked to stop", sigTERM), ("its terminal closes", sigHUP)] $ \(when', signal) ->
+        it ("puts the deck in order when " <> when') $ do
+          (t, sent, _) <- fake 0
+          r <- try (stoppingCleanly (runDeck originalV2 t (\_ -> raiseSignal signal >> threadDelay 2000000)))
+          r `shouldBe` Left UserInterrupt
+          (B.take 2 . head <$> readIORef sent) `shouldReturn` B.pack [3, 2]
       it "refuses keys that are not there" $ do
         (t, _, _) <- fake 0
         runDeck mini t (\d -> clearKey d (Key 6)) `shouldThrow` (\(NoSuchKey k) -> k == Key 6)
-
--- On some models the Python library's brightness report is 33 bytes long, because
--- it assigns three bytes to a two-byte slice. The report is 32 bytes.
-tidied :: String -> String
-tidied r = case words r of
-  ["f", "33", bytes] -> unwords ["f", "32", bytes]
-  _ -> r
 
 atomicModifyIORef'_ :: IORef a -> (a -> a) -> IO ()
 atomicModifyIORef'_ r f = atomicModifyIORef' r (\a -> (f a, ()))
@@ -293,7 +300,7 @@ fake micros = do
     , writeFeature = \b -> atomicModifyIORef'_ sent (b :)
     , readFeature  = \_ n -> pure (B.replicate n 0)
     , readInput    = timeout 20000 (takeMVar input) >>= \case
-        Just Nothing  -> throwIO (Disconnected "read")
+        Just Nothing  -> throwIO (Refused "read" "No such device")
         Just (Just b) -> pure (Just b)
         Nothing       -> pure Nothing
     }, sent, input )

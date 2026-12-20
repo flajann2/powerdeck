@@ -7,7 +7,8 @@ module PowerDeck.HID
   , withTransport
   ) where
 
-import Control.Exception (Exception (..), bracket, throwIO)
+import Control.Concurrent (threadDelay)
+import Control.Exception (Exception (..), bracket, catch, throwIO)
 import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
@@ -41,16 +42,21 @@ foreign import capi safe "hidapi.h hid_get_feature_report"
 foreign import capi safe "hidapi.h hid_read_timeout"
   c_readTimeout :: Ptr HidDevice -> Ptr CUChar -> CSize -> CInt -> IO CInt
 
+foreign import ccall unsafe "hid_error"   -- capi would object to the const
+  c_error :: Ptr HidDevice -> IO (Ptr CWchar)
+
 data HIDError
-  = CannotOpen ByteString
-  | Disconnected String   -- ^ Which operation failed
+  = CannotOpen ByteString String
+  | Refused String String   -- ^ Which operation failed, and hidapi's reason
   deriving Show
 
 instance Exception HIDError where
   displayException = \case
-    CannotOpen path -> "Cannot open the deck at " <> show path
-      <> ". Is another Stream Deck program running, or is the udev rule missing?"
-    Disconnected what -> "Lost the deck (" <> what <> " failed)."
+    CannotOpen path why -> "Cannot open the deck at " <> show path <> " (" <> why
+      <> "). Is another Stream Deck program running, or is the udev rule missing?"
+    Refused what why -> "The deck stopped responding: " <> what <> " failed (" <> why
+      <> "). If it is still plugged in, unplug it, wait a moment and plug it back in. Decks can"
+      <> " get stuck like this when a program using them is killed."
 
 data Found = Found
   { foundPath   :: ByteString
@@ -78,13 +84,13 @@ withTransport found use = bracket open c_close (use . transport)
   where
     open = do
       h <- B.useAsCString (foundPath found) c_open
-      when (h == nullPtr) $ throwIO (CannotOpen (foundPath found))
+      when (h == nullPtr) $ throwIO . CannotOpen (foundPath found) =<< reason nullPtr
       pure h
 
 transport :: Ptr HidDevice -> Transport
 transport h = Transport
   { writeOutput  = out "write" c_write
-  , writeFeature = out "feature write" c_sendFeature
+  , writeFeature = patiently . out "feature write" c_sendFeature
   , readFeature  = \ident n -> do
       (b, got) <- BI.createUptoN' n $ \p -> do
         fillBytes p 0 n
@@ -102,4 +108,18 @@ transport h = Transport
   where
     out what f b = BU.unsafeUseAsCStringLen b $ \(p, n) ->
       check what =<< f h (castPtr p) (fromIntegral n)
-    check what r = when (r < 0) $ throwIO (Disconnected what)
+    check what r = when (r < 0) $ throwIO . Refused what =<< reason h
+
+-- | A deck that is busy can turn a feature report down, so ask again briefly.
+patiently :: IO a -> IO a
+patiently act = go (3 :: Int)
+  where go n = act `catch` \case
+          Refused _ _ | n > 1 -> threadDelay 50000 >> go (n - 1)
+          e -> throwIO e
+
+reason :: Ptr HidDevice -> IO String
+reason h = do
+  p <- c_error h
+  why <- if p == nullPtr then pure "" else peekCWString p
+  -- The libusb backend only ever says this, up to at least 0.15.
+  pure (if null why || why == "hid_error is not implemented yet" then "no reason given" else why)

@@ -7,7 +7,7 @@
 -- >   [] -> putStrLn "No deck"
 module PowerDeck
   ( Found (..), HIDError (..), findDecks
-  , Deck, DeckError (..), withDeck, deckSpec
+  , Deck, DeckError (..), withDeck, stoppingCleanly, deckSpec
   , Key (..), Spec (..), keyCount, imageKeys
   , setKey, clearKey, setBrightness, serialNumber, firmwareVersion
   , KeyArt, loadKeyArt, solid

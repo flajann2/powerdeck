@@ -1,7 +1,7 @@
 # Maintainer: Fred Mitchell <fred at atomlogik dot de>
 
 pkgname=powerdeck
-pkgver=0.1.0.0
+pkgver=0.1.0.1
 pkgrel=1
 pkgdesc="Set up and run Elgato Stream Decks, with animated keys and a GTK window"
 arch=('x86_64')

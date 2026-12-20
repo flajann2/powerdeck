@@ -41,7 +41,7 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/flajann2/powerdeck/v0.1.0.0/docs/images/window.png</image>
+      <image>https://raw.githubusercontent.com/flajann2/powerdeck/v0.1.0.1/docs/images/window.png</image>
       <caption>A page of keys, and what the chosen one shows and does</caption>
     </screenshot>
   </screenshots>
@@ -51,6 +51,6 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0.0" date="2026-12-20"/>
+    <release version="0.1.0.1" date="2026-12-20"/>
   </releases>
 </component>

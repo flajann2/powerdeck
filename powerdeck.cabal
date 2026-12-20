@@ -5,22 +5,30 @@ synopsis:           Drive Elgato Stream Decks, with animated WebP and GIF keys
 license:            MIT
 license-file:       LICENSE
 author:             Fred Mitchell
+maintainer:         fred.mitchell@atomlogik.de
 category:           Hardware
 homepage:           https://github.com/flajann2/powerdeck
-description:        A driver for Elgato Stream Decks on Linux. See the README.
+description:
+  PowerDeck puts pages of buttons on an Elgato Stream Deck, under Linux. Keys can
+  have animated WebP and GIF pictures, labels, several states, and commands to
+  run. This package has the window, @powerdeck-ui@, a command for the terminal,
+  @powerdeck@, and a library to drive decks from Haskell, starting at
+  "PowerDeck".
 build-type:         Simple
 extra-doc-files:    README.org
                     ChangeLog.org
+                    CHANGELOG.md
 extra-source-files: test/fixtures/*.txt
                     test/fixtures/*.json
                     test/fixtures/*.svg
                     test/fixtures/*.png
                     test/fixtures/*.gif
                     test/fixtures/*.webp
-                    udev/70-powerdeck.rules
-                    data/de.atomlogik.PowerDeck.desktop
-                    data/de.atomlogik.PowerDeck.svg
-                    data/powerdeck.service
+                    packaging/70-powerdeck.rules
+                    packaging/de.atomlogik.PowerDeck.desktop
+                    packaging/de.atomlogik.PowerDeck.metainfo.xml
+                    packaging/de.atomlogik.PowerDeck.svg
+                    packaging/powerdeck.service
                     install.sh
                     ui/tray.h
 
@@ -49,6 +57,7 @@ library
                      PowerDeck.Command
                      PowerDeck.Daemon
                      PowerDeck.Deck
+                     PowerDeck.Gallery
                      PowerDeck.HID
                      PowerDeck.Image
                      PowerDeck.Image.Cairo

@@ -59,3 +59,33 @@ jobs:
           for how in "" --background; do
             dbus-run-session -- sh -c '"$1" $2 & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui" "$how"
           done
+
+  # The AUR package, from this commit rather than a release.
+  aur:
+    name: AUR package
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed base-devel git namcap sudo desktop-file-utils appstream
+      - uses: actions/checkout@v5
+      - name: Build and install the package
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          git config --global --add safe.directory "$PWD"
+          make dist metainfo-check
+          mkdir /tmp/pkg
+          cp packaging/aur/powerdeck/PKGBUILD dist/*.tar.gz /tmp/pkg/
+          chown -R builder /tmp/pkg
+          cd /tmp/pkg
+          sudo -u builder makepkg -si --noconfirm --skipchecksums
+          sudo -u builder makepkg --printsrcinfo
+          namcap PKGBUILD *.pkg.tar.zst
+      - name: Try what it installed
+        run: |
+          pacman -Ql powerdeck
+          grep ExecStart /usr/lib/systemd/user/powerdeck.service
+          powerdeck pages --settings test/fixtures/settings-v2.json
+          powerdeck inspect test/fixtures/moving.webp

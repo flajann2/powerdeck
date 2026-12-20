@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | PowerDeck's icon for the status bar. The one for launchers, a little larger
--- in detail, is data/de.atomlogik.PowerDeck.svg.
+-- in detail, is packaging/de.atomlogik.PowerDeck.svg.
 module Icon (trayIcon) where
 
 import Codec.Picture (Image (..), PixelRGBA8)

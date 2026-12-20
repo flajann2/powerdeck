@@ -24,8 +24,24 @@ _flags=(--disable-executable-dynamic
         --ghc-options='-optl-Wl,-z,relro,-z,now -optl-Wl,--as-needed')
 _exes=(powerdeck powerdeck-ui)
 
+# Arch's haskell-* packages, which cabal-install brings along, only have what
+# dynamic linking needs. Cabal would pick them up and fail, so have it build
+# its own of any that lack the static interfaces.
+_avoid_dynamic_only() {
+    local package dir
+    echo 'packages: .'
+    for package in $(ghc-pkg list --global --simple-output); do
+        dir="$(ghc-pkg field --global "$package" import-dirs --simple-output)"
+        if [[ -d $dir && -z $(find "$dir" -name '*.hi' -print -quit) ]]; then
+            echo "constraints: ${package%-*} source"
+        fi
+    done
+}
+
 prepare() {
     cd "$pkgname-$pkgver"
+    _avoid_dynamic_only > cabal.project
+    cat cabal.project
     cabal update
     cabal build "${_exes[@]/#/exe:}" --only-dependencies -j"$(nproc)" "${_flags[@]}"
 }

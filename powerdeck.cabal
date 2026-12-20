@@ -1,0 +1,74 @@
+cabal-version:      2.4
+name:               powerdeck
+version:            0.1.0.0
+synopsis:           Drive Elgato Stream Decks, with animated WebP and GIF keys
+license:            MIT
+license-file:       LICENSE
+author:             Fred Mitchell
+category:           Hardware
+homepage:           https://github.com/flajann2/powerdeck
+description:        A driver for Elgato Stream Decks on Linux. See the README.
+build-type:         Simple
+extra-doc-files:    README.org
+                    ChangeLog.org
+extra-source-files: test/fixtures/*.txt
+                    test/fixtures/*.png
+                    test/fixtures/*.gif
+                    test/fixtures/*.webp
+                    udev/70-powerdeck.rules
+
+source-repository head
+  type:     git
+  location: https://github.com/flajann2/powerdeck
+
+flag hidraw
+  description: Use hidapi's hidraw backend instead of libusb
+  default:     False
+  manual:      True
+
+common shared
+  default-language:   GHC2021
+  default-extensions: LambdaCase, DerivingStrategies
+  ghc-options:        -Wall -Wcompat
+  build-depends:      base >=4.16 && <5
+                    , bytestring
+                    , containers
+
+library
+  import:            shared
+  hs-source-dirs:    src
+  ghc-options:       -O2
+  exposed-modules:   PowerDeck
+                     PowerDeck.Deck
+                     PowerDeck.HID
+                     PowerDeck.Image
+                     PowerDeck.Image.Resize
+                     PowerDeck.Image.WebP
+                     PowerDeck.Model
+                     PowerDeck.Protocol
+                     PowerDeck.Transport
+  build-depends:     JuicyPixels >=3.3
+                   , async
+                   , stm
+                   , vector
+  c-sources:         cbits/webp_shim.c
+  pkgconfig-depends: libwebp, libwebpdemux
+  if flag(hidraw)
+    pkgconfig-depends: hidapi-hidraw
+  else
+    pkgconfig-depends: hidapi-libusb
+
+executable powerdeck
+  import:         shared
+  hs-source-dirs: app
+  main-is:        Main.hs
+  ghc-options:    -threaded -rtsopts
+  build-depends:  powerdeck, stm
+
+test-suite spec
+  import:         shared
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Spec.hs
+  ghc-options:    -threaded
+  build-depends:  powerdeck, JuicyPixels, hspec, stm

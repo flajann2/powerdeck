@@ -1,3 +1,7 @@
-* Changelog for streamdeck-ui-hs
+* Changelog for PowerDeck
 
-** Unreleased changes
+** 0.1.0.0 (unreleased)
+   + New core: deck discovery, keys, dials, touch, brightness
+   + Animated WebP and GIF on keys
+   + Replaces the earlier single-module sketch and the Stack/hpack setup, whose
+     2020 snapshot predates the GHC version the core needs

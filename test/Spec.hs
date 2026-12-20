@@ -36,6 +36,7 @@ import PowerDeck.Import
 import PowerDeck.Layout
 import PowerDeck.Model
 import PowerDeck.Protocol
+import PowerDeck.Settings
 import PowerDeck.Transport
 
 main :: IO ()
@@ -99,7 +100,7 @@ main = do
       it "uses a font given as a file, and the default if it is missing" $ do
         found <- lines <$> readProcess "fc-list" [":lang=en:scalable=true", "file"] ""
         let files = [takeWhile (/= ':') f | f <- found, any (`Data.List.isInfixOf` f) [".ttf", ".otf"]]
-            draw f = imageData <$> drawLabel 72 (Label "Wig" f 20 (PixelRGB8 255 255 255) Centred Middle)
+            draw f = imageData <$> drawLabel 1 72 (Label "Wig" f 20 (PixelRGB8 255 255 255) Centred Middle)
         drawn <- mapM (draw . pack) (take 40 files)
         usual <- draw ""
         any (/= usual) drawn `shouldBe` not (null files)
@@ -134,6 +135,42 @@ main = do
         Imported m <- either fail pure $ parseSettings "/home/me" "{\"streamdeck_ui_version\":1,\"state\":{\"A\":{\"buttons\":{\"0\":{\"0\":{\"icon\":\"~/x.png\"}}}}}}"
         icon (look (face (m M.! "A") 1 0 1)) `shouldBe` Just "/home/me/x.png"
 
+      it "survive being written and read in PowerDeck's own format" $ do
+        forM_ ["settings-v2.json", "settings-v1.json"] $ \f -> do
+          s <- loadFrom (fixture f) >>= either fail pure
+          decodeSettings (encodeSettings s) `shouldBe` Right s
+        s <- fmap (renamed . open) <$> (loadFrom (fixture "settings-v2.json") >>= either fail pure)
+        decodeSettings (encodeSettings (remembered <$> s)) `shouldBe` Right (remembered <$> s)
+      it "are saved in one go, with the last ones kept" $ do
+        let f = "dist-newstyle/kept/settings.json"
+            one = M.singleton "A" blank
+            two = M.singleton "A" blank { brightnessLevel = 5 }
+        save f one >> save f two
+        loadFrom f `shouldReturn` Right two
+        loadFrom (f <> ".bak") `shouldReturn` Right one
+      it "are not read if a newer version made them" $
+        decodeSettings "{\"powerdeck\": 99, \"decks\": {}}" `shouldSatisfy` either (const True) (const False)
+
+    describe "editing" $ do
+      let run c = editFace (Key 3) (\f -> f { actions = [Run c] })
+          v0 = open blank
+      it "starts a button where there was none, and swaps and clears it" $ do
+        let v = swapButtons (Key 3) (Key 9) (run "a" v0)
+        (actions (faceAt (Key 9) v), M.keys (current v)) `shouldBe` ([Run "a"], [Key 9])
+        current (clearButton (Key 9) v) `shouldBe` M.empty
+      it "adds, names and removes pages without renumbering" $ do
+        let v = renamePage 2 "Music" (addPage (addPage v0))
+            w = removePage 2 v { page = 2 }
+        (page v, M.keys (pages (layout v)), pageTitle (layout v) 2, pageTitle (layout v) 3) `shouldBe` (3, [1, 2, 3], "Music", "Page 3")
+        (page w, M.keys (pages (layout w)), pageNames (layout w)) `shouldBe` (1, [1, 3], M.empty)
+        page (addPage w) `shouldBe` 2
+        removePage 1 v0 `shouldBe` v0
+      it "keeps faces apart" $ do
+        let v = run "b" (addFace (Key 3) (run "a" v0))
+        map actions (M.elems (faces (current v M.! Key 3))) `shouldBe` [[Run "a"], [Run "b"]]
+        actions (faceAt (Key 3) (chooseFace (Key 3) 1 v)) `shouldBe` [Run "a"]
+        actions (faceAt (Key 3) (removeFace (Key 3) v)) `shouldBe` [Run "a"]
+
     describe "commands split as Python's shlex does" $
       forM_ commands $ \line -> do
         let (c, want) = maybe (error line) id (decodeStrict (encodeUtf8 (pack line))) :: (String, Maybe [String])
@@ -158,7 +195,7 @@ main = do
     describe "serving a layout" $ do
       let say t = plain { label = Just (Label t "" 14 (PixelRGB8 255 255 255) Centred Middle) }
           button t as = Button 1 (M.singleton 1 (Face (say t) as))
-          two dim = Layout (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
+          two dim = (\ps -> Layout ps M.empty) (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
                                        , (2, M.fromList [(Key 3, button "back" [GoTo 1])]) ]) 1 80 dim 10
           down k = Just (B.pack ([1, 0, 15, 0] ++ [if i == k then 1 else 0 | i <- [0 .. 14 :: Int]]))
           up = down (-1)
@@ -167,8 +204,8 @@ main = do
           with l act = do
             (t, sent, input) <- fake 0
             notes <- newIORef []
-            orders <- newTQueueIO
-            _ <- timeout 1500000 (runDeck originalV2 t (\d -> race_ (serve (\n -> atomicModifyIORef'_ notes (n :)) (readTQueue orders) 1 l d) (act sent input orders)))
+            view <- newTVarIO (open l)
+            _ <- timeout 5000000 (runDeck originalV2 t (\d -> race_ (serve (\n -> atomicModifyIORef'_ notes (n :)) view d) (act sent input view)))
             (,) <$> readIORef sent <*> (reverse <$> readIORef notes)
           forget sent = threadDelay 250000 >> writeIORef sent []
       it "draws the page it is sent to, and only what changed" $ do
@@ -178,22 +215,30 @@ main = do
           ks <- keysSent (readIORef sent)
           Data.List.sort (Data.List.nub ks) `shouldBe` [0, 1, 3 :: Int]
         notes `shouldBe` [NowShowing 1, NowShowing 2]
-      it "takes orders, and reports dead ends" $ do
-        (_, notes) <- with (two Nothing) $ \_ input orders -> do
-          atomically (writeTQueue orders ShowNext) >> threadDelay 100000
-          atomically (writeTQueue orders (ShowPage 1)) >> threadDelay 100000
-          putMVar input (down 1) >> threadDelay 100000
+      it "follows changes made elsewhere, and reports dead ends" $ do
+        (_, notes) <- with (two Nothing) $ \sent input view -> do
+          let goes n = do            -- on to another page, until a key there is drawn
+                writeIORef sent []
+                atomically (modifyTVar' view (\v -> v { page = n }))
+                let drawnYet = any ((== (if n == 1 then 0 else 3)) . fst) . images <$> readIORef sent
+                    wait' = drawnYet >>= \ok -> unless ok (threadDelay 10000 >> wait')
+                wait'
+          threadDelay 100000 >> goes 2 >> goes 1
+          putMVar input (down 1) >> threadDelay 400000
         notes `shouldBe` [NowShowing 1, NowShowing 2, NowShowing 1, NoSuch (GoTo 7)]
       it "dims when idle, and the press that wakes it does nothing else" $ do
-        (sent, notes) <- with (two (Just 1)) $ \_ input _ -> do
-          threadDelay 1150000 >> putMVar input (down 0) >> threadDelay 100000
+        (sent, notes) <- with (two (Just 1)) $ \sent input _ -> do
+          let waitFor n = do
+                seen <- length . brights <$> readIORef sent
+                unless (seen >= n) $ threadDelay 10000 >> waitFor (n :: Int)
+          waitFor 2 >> putMVar input (down 0) >> waitFor 3
         brights sent `shouldBe` [80, 8, 80]
         notes `shouldBe` [NowShowing 1]
       it "carries on when the deck refuses to change its brightness" $ do
         (t, sent, _) <- fake 0
         notes <- newIORef []
         let stubborn = t { writeFeature = \_ -> throwIO (Refused "feature write" "Pipe error") }
-        _ <- timeout 300000 (runDeck originalV2 stubborn (serve (\n -> atomicModifyIORef'_ notes (n :)) retry 1 (two Nothing)))
+        _ <- timeout 300000 (runDeck originalV2 stubborn (\d -> newTVarIO (open (two Nothing)) >>= \v -> serve (\n -> atomicModifyIORef'_ notes (n :)) v d))
         map fst . images <$> readIORef sent >>= (`shouldContain` [0])
         readIORef notes >>= (`shouldSatisfy` any (\case { NoBrightness _ -> True; _ -> False }))
       it "runs commands, and says when it cannot" $ do
@@ -261,6 +306,9 @@ main = do
 
 atomicModifyIORef'_ :: IORef a -> (a -> a) -> IO ()
 atomicModifyIORef'_ r f = atomicModifyIORef' r (\a -> (f a, ()))
+
+renamed :: View -> View
+renamed = renamePage 2 "\1052\1091\1079\1099\1082\1072 \"x\""
 
 fixture :: FilePath -> FilePath
 fixture = ("test/fixtures/" <>)

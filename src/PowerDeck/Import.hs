@@ -77,6 +77,7 @@ deck button = withObject "deck" $ \o -> do
   dim    <- o .:? "brightness_dimmed" .!= 0
   pure Layout
     { pages = M.mapKeysMonotonic (+ 1) (M.mapKeysMonotonic Key <$> ps)
+    , pageNames = M.empty
     , firstPage = start + 1
     , brightnessLevel = level'
     , dimAfter = if after > 0 then Just after else Nothing

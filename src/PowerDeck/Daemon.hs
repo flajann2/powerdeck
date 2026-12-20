@@ -1,9 +1,9 @@
 -- | Keeps a layout alive on a deck: draws pages, acts on presses, dims when idle.
 module PowerDeck.Daemon
-  ( Order (..)
-  , Notice (..)
+  ( Notice (..)
   , explain
   , serve
+  , carryOut
   ) where
 
 import Codec.Picture (PixelRGB8 (..), generateImage)
@@ -16,6 +16,7 @@ import Control.Monad
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
 import Data.Text qualified as T
 
 import PowerDeck.Command
@@ -25,10 +26,6 @@ import PowerDeck.Image
 import PowerDeck.Layout
 import PowerDeck.Model
 import PowerDeck.Protocol (Event (..))
-
--- | Requests from outside the deck.
-data Order = ShowPage Int | ShowNext
-  deriving (Eq, Show)
 
 -- | Things worth telling the user.
 data Notice
@@ -61,65 +58,70 @@ data Gallery = Gallery
   }
 
 -- | Runs until the deck goes away or the caller stops it.
-serve :: (Notice -> IO ()) -> STM Order -> Int -> Layout -> Deck -> IO a
-serve tell orders start l deck = do
+--
+-- The view is shared: presses change it, and so may anyone else, such as the
+-- window. The deck simply follows it.
+serve :: (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serve tell shared deck = do
   gallery <- Gallery <$> newTVarIO M.empty <*> (newQSem . max 1 . subtract 1 =<< getNumCapabilities)
-  let view = fromMaybe (open l) (goTo start (open l))
+  view <- readTVarIO shared
   shine (level view)
-  bracket (async (paint gallery (shown' view))) cancel $ \first' -> do
-    painting <- newTVarIO first'
+  bracket (newTVarIO =<< async (paint gallery (shown' view))) (cancel <=< readTVarIO) $ \painting -> do
     tell (NowShowing (page view))
     -- Draw the other pages ahead of time.
-    forM_ (pages l) $ \p -> forM_ (M.elems (looks p)) (art gallery)
-    loop gallery painting view False `finally` (cancel =<< readTVarIO painting)
+    mapM_ (art gallery) (everyLook view)
+    loop gallery painting view False
   where
     spec = deckSpec deck
     -- Brightness is not worth stopping for. If the deck has really gone, the
     -- reader and writer will notice.
     shine n = setBrightness deck n `catch` \e -> tell (NoBrightness (displayException (e :: HIDError)))
-    dimmed v = level v * dimTo l `div` 100
+    dimmed v = level v * dimTo (layout v) `div` 100
+    everyLook v = concatMap (concatMap (map look . M.elems . faces) . M.elems) (pages (layout v))
 
     loop gallery painting = go
       where
         go v dim = do
-          timer <- case dimAfter l of
+          timer <- case dimAfter (layout v) of
             Just s | not dim -> registerDelay (s * 1000000)
             _ -> newTVarIO False
           step' v dim timer
         step' v dim timer =
-          atomically ( (Right <$> nextEvent deck) `orElse` (Left . Just <$> orders)
-                       `orElse` (Left Nothing <$ (readTVar timer >>= check)) ) >>= \case
-            Left Nothing -> shine (dimmed v) >> go v True
-            Left (Just order) -> do
-              let v' = case order of
-                    ShowPage n -> fromMaybe v (goTo n v)
-                    ShowNext   -> nextPage v
-              when (dim || level v' /= level v) $ shine (level v')
-              repaint v v'
-              go v' False
-            Right (KeyDown key)
+          atomically ( (Just . Right <$> nextEvent deck) `orElse` (Just . Left <$> changed v)
+                       `orElse` (Nothing <$ (readTVar timer >>= check)) ) >>= \case
+            Nothing -> shine (dimmed v) >> go v True
+            Just (Left v') -> follow v v' dim
+            Just (Right (KeyDown key))
               -- Too dark to see what you are pressing, so this only wakes it.
               | dim, dimmed v < 20 -> shine (level v) >> go v False
               | otherwise -> do
-                  let (v', effects) = press key v
-                  when (dim || level v' /= level v) $ shine (level v')
-                  mapM_ carryOut effects
-                  repaint v v'
-                  go v' False
-            Right _ -> step' v dim timer
+                  (v', effects) <- atomically $ do
+                    (v', effects) <- press key <$> readTVar shared
+                    (v', effects) <$ writeTVar shared v'
+                  mapM_ (carryOut tell) effects
+                  follow v v' dim
+            Just (Right _) -> step' v dim timer
 
-        repaint v v' = do
+        follow v v' dim = do
+          when (dim || level v' /= level v) $ shine (level v')
           when (page v /= page v') $ tell (NowShowing (page v'))
+          when (layout v /= layout v') $ atomically $
+            modifyTVar' (drawn gallery) (`M.restrictKeys` S.fromList (plain : everyLook v'))
           when (shown' v /= shown' v') $ do
             -- Leave alone what stays the same, so its animation plays on. But a
             -- painting cut short may have left any key undone.
             done <- poll =<< readTVarIO painting
             cancel =<< readTVarIO painting
-            let changed = case done of
+            let different = case done of
                   Just (Right ()) -> M.differenceWith
                     (\new old -> if new == old then Nothing else Just new) (shown' v') (shown' v)
                   _ -> shown' v'
-            atomically . writeTVar painting =<< async (paint gallery changed)
+            atomically . writeTVar painting =<< async (paint gallery different)
+          go v' False
+
+    changed v = do
+      v' <- readTVar shared
+      v' <$ check (v' /= v)
 
     shown' v = M.fromList [ (k, M.findWithDefault plain k there) | k <- imageKeys spec ]
       where there = looks (current v)
@@ -152,9 +154,11 @@ serve tell orders start l deck = do
     side   = fromMaybe 72 (keyPixels spec)
     black  = still (generateImage (\_ _ -> PixelRGB8 0 0 0) side side)
 
-    carryOut = \case
-      Perform (Run c) -> launch (T.unpack c) >>= \case
-        Left why -> tell (CommandFailed (T.unpack c) why)
-        Right () -> pure ()
-      Perform a -> tell (NotYet a)
-      Missing a -> tell (NoSuch a)
+-- | Does what a press asks for beyond changing the view.
+carryOut :: (Notice -> IO ()) -> Effect -> IO ()
+carryOut tell = \case
+  Perform (Run c) -> launch (T.unpack c) >>= \case
+    Left why -> tell (CommandFailed (T.unpack c) why)
+    Right () -> pure ()
+  Perform a -> tell (NotYet a)
+  Missing a -> tell (NoSuch a)

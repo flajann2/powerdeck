@@ -14,6 +14,7 @@ module PowerDeck.Image
   , loadKeyArt
   , keyArt
   , drawLook
+  , drawLookAt
   , solid
     -- * The stages
   , decode
@@ -35,6 +36,8 @@ import Data.ByteString.Lazy qualified as BL
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe)
+
+import System.IO.Error (isDoesNotExistError, isPermissionError)
 
 import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
@@ -67,7 +70,7 @@ type KeyArt = Animation Native
 -- | Reads, scales and encodes a picture for the keys of a deck.
 loadKeyArt :: Spec -> FilePath -> IO (Either String KeyArt)
 loadKeyArt spec path = try (B.readFile path) >>= \case
-  Left e  -> pure (Left (show (e :: IOException)))
+  Left e  -> pure (Left (unreadable path e))
   Right b -> first ((path <> ": ") <>) <$> keyArt spec b
 
 keyArt :: Spec -> ByteString -> IO (Either String KeyArt)
@@ -78,15 +81,27 @@ keyArt spec = case keyPixels spec of
 -- | Draws a button as it should look to someone holding the deck: background,
 -- then picture, then label.
 drawLook :: Int -> Look -> IO (Either String (Animation (Image PixelRGB8)))
-drawLook side l = do
-  written <- traverse (drawLabel side) (label l)
+drawLook = drawLookAt 1
+
+-- | The same for screens sharper than the deck: everything this many times
+-- larger, lettering included. The side is still the deck's own.
+drawLookAt :: Int -> Int -> Look -> IO (Either String (Animation (Image PixelRGB8)))
+drawLookAt scale deckSide l = do
+  let side = scale * deckSide
+  written <- traverse (drawLabel scale side) (label l)
   let finish = maybe id over written
   case icon l of
     Nothing   -> pure (Right (still (finish (generateImage (\_ _ -> background l) side side))))
     Just path -> try (B.readFile path) >>= \case
-      Left e  -> pure (Left (show (e :: IOException)))
+      Left e  -> pure (Left (unreadable path e))
       Right b -> first ((path <> ": ") <>)
                    <$> decode side (finish . fitSquare (background l) side) b
+
+unreadable :: FilePath -> IOException -> String
+unreadable path e
+  | isDoesNotExistError e = "there is no file " <> path
+  | isPermissionError e   = "not allowed to read " <> path
+  | otherwise             = show e
 
 -- | Lays one picture over another of the same size.
 over :: Image PixelRGBA8 -> Image PixelRGB8 -> Image PixelRGB8

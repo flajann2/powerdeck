@@ -1,0 +1,608 @@
+{-# LANGUAGE OverloadedStrings #-}
+-- | The PowerDeck window.
+--
+-- Everything it shows comes from the same 'View' the deck follows. The window
+-- looks at it thirty times a second and redraws what changed, and what is
+-- clicked or typed changes the view in turn. So a page turned on the deck turns
+-- here, an edit here appears on the deck, and no thread but the main one ever
+-- touches GTK.
+module Main (main) where
+
+import Codec.Picture (Image, PixelRGB8 (..), generateImage)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async
+import Control.Concurrent.STM
+import Control.Exception
+import Control.Monad
+import Data.Foldable (toList)
+import Data.IORef
+import Data.List (elemIndex, find)
+import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text qualified as T
+import Foreign (nullPtr)
+import GHC.Clock (getMonotonicTime)
+import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath (takeFileName)
+import System.IO
+import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, sigTERM)
+
+import Gtk
+import PowerDeck.Daemon
+import PowerDeck.Image
+import PowerDeck.Image.Cairo
+import PowerDeck.Layout
+import PowerDeck.Model
+import PowerDeck.Settings
+import PowerDeck.Station
+
+main :: IO ()
+main = do
+  setForeignEncoding utf8 >> setFileSystemEncoding utf8
+  hSetEncoding stderr utf8
+  own <- ownSettings
+  loaded <- load
+  let (source, settings, problem) = case loaded of
+        Right (from, s) -> (from, s, Nothing)
+        Left why        -> (Nowhere, M.empty, Just why)
+  station <- newStation settings
+  leaving <- newTVarIO False
+  news <- newTVarIO $ case (problem, source) of
+    (Just why, _) -> Just ("Your settings could not be read, so nothing will be saved. " <> T.pack why)
+    (_, OldProgram f) -> Just (T.pack ("These pages come from " <> takeFileName f
+      <> ". Changes are saved for PowerDeck only, and that file stays as it is."))
+    _ -> Nothing
+  let tell n = case n of
+        NowShowing _ -> pure ()
+        _ -> hPutStrLn stderr (explain n) >> atomically (writeTVar news (Just (T.pack (explain n))))
+      keep = if isJust problem then forever (threadDelay maxBound)
+             else keepSaved own station settings (atomically . writeTVar news . Just)
+  -- GTK owns the main thread, so signals only leave a note for it.
+  forM_ [sigINT, sigTERM, sigHUP] $ \s ->
+    installHandler s (Catch (atomically (writeTVar leaving True))) Nothing
+  code <- withAsync (attend tell station) $ \_ -> withAsync keep $ \_ ->
+    runApplication "de.atomlogik.PowerDeck" (activate station news leaving tell)
+  -- Whatever was changed in the last moment.
+  unless (isJust problem) $ do
+    s <- atomically (settingsNow station)
+    when (s /= settings) $ save own s
+  when (code /= 0) $ exitWith (ExitFailure code)
+
+-- | Saves shortly after each change, once things settle.
+keepSaved :: FilePath -> Station -> Settings -> (Text -> IO ()) -> IO a
+keepSaved path station = go
+  where
+    go saved complain = do
+      _ <- atomically $ settingsNow station >>= \s -> check (s /= saved)
+      threadDelay 500000
+      s <- atomically (settingsNow station)
+      try (save path s) >>= \case
+        Left e   -> complain ("Could not save your settings: " <> T.pack (show (e :: IOException)))
+        Right () -> pure ()
+      go s complain
+
+-- What is on show ---------------------------------------------------------------
+
+-- | Everything the widgets depend on. When none of it changes, nor do they.
+data Scene = Scene
+  { decks    :: [(String, Text)]     -- ^ Serials and what to call them
+  , deckNow  :: String
+  , specNow  :: Spec
+  , live     :: Bool
+  , viewNow  :: View
+  , keyNow   :: Key
+  , newsNow  :: Maybe Text
+  , undoNow  :: Maybe Text
+  } deriving Eq
+
+-- | A look ready for the screen: each frame with the time it ends, and what
+-- went wrong, if anything did.
+data Reel = Reel { total :: Int, cels :: [(Int, Object)], wrong :: Maybe String }
+
+data Cell = Cell { cellKey :: Key, cellButton, cellPicture :: Object, cellShows :: IORef Object }
+
+-- | Keys are drawn at twice the deck's resolution, for sharp screens.
+fineness, cellSize :: Int
+fineness = 2
+cellSize = 84
+
+style :: String
+style = unlines
+  [ ".deck { background: #17181b; border-radius: 22px; padding: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.07); }"
+  , ".key { padding: 0; min-width: 0; min-height: 0; border-radius: 12px; background: #000; border: none; box-shadow: none; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color 120ms; }"
+  , ".key:hover { outline-color: rgba(255,255,255,.22); }"
+  , ".key.selected { outline-color: #f5a524; }"
+  , ".key:focus-visible { outline-color: rgba(245,165,36,.65); }"
+  , ".key.unused { background: #212327; }"
+  , ".key:drop(active) { outline-color: #f5a524; box-shadow: none; }"
+  , ".section { font-weight: 600; margin-top: 10px; }"
+  , ".quiet { opacity: .68; font-size: .92em; }"
+  , ".big { font-weight: 700; font-size: 1.12em; }"
+  , ".notice { background: alpha(#f5a524, .16); padding: 8px 14px; }"
+  , ".pages { background: transparent; }"
+  , ".pages row { border-radius: 8px; padding: 7px 10px; margin: 1px 6px; }"
+  , ".field { padding: 8px; border-radius: 6px; }"
+  , ".page-name { font-weight: 600; }"
+  ]
+
+activate :: Station -> TVar (Maybe Text) -> TVar Bool -> (Notice -> IO ()) -> Object -> IO ()
+activate station news leaving tell app = do
+  already <- activeWindow app
+  if already /= nullPtr then present already else do
+    css style
+    build station news leaving tell app
+
+build :: Station -> TVar (Maybe Text) -> TVar Bool -> (Notice -> IO ()) -> Object -> IO ()
+build station news leaving tell app = do
+  window <- applicationWindow app
+  windowTitle window "PowerDeck"
+  windowSize window 1120 700
+
+  picked   <- newIORef Nothing         -- the deck chosen by hand, if any
+  selected <- newIORef (Key 0)
+  filling  <- newIORef False
+  history  <- newIORef []
+  lastEdit <- newIORef Nothing
+  drawing  <- newTVarIO M.empty
+  reels    <- newIORef M.empty
+  before   <- newIORef Nothing
+
+  let scene = do
+        (known, here, why, said) <- atomically $ (,,,) <$> readTVar (views station)
+          <*> readTVar (attached station) <*> readTVar (trouble station) <*> readTVar news
+        wanted <- readIORef picked
+        let first' = fromMaybe "" (listToMaybe (M.keys here ++ M.keys known))
+            serial = case wanted of { Just d | M.member d known -> d; _ -> first' }
+        view <- maybe (pure (open blank)) readTVarIO (M.lookup serial known)
+        key <- readIORef selected
+        undo <- fmap (\(what, _, _) -> what) . listToMaybe <$> readIORef history
+        let spec = fromMaybe (guessSpec (layout view)) (M.lookup serial here)
+            title d = maybe "Deck" (T.pack . specName) (M.lookup d here) <> (if null d then "" else " · " <> T.pack d)
+        pure Scene
+          { decks = [(d, title d) | d <- M.keys known], deckNow = serial, specNow = spec
+          , live = M.member serial here, viewNow = view
+          , keyNow = if key `elem` allKeys spec then key else Key 0
+          , newsNow = maybe said (Just . T.pack) why, undoNow = undo }
+
+      alter f = do
+        s <- scene
+        known <- readTVarIO (views station)
+        forM_ (M.lookup (deckNow s) known) $ \v -> atomically (modifyTVar' v f)
+
+      -- A change by the user, to be undone in one go with others like it.
+      edit :: Text -> (Scene -> View -> View) -> IO ()
+      edit what f = do
+        busy <- readIORef filling
+        unless busy $ do
+          s <- scene
+          now <- getMonotonicTime
+          previous <- readIORef lastEdit
+          let v = viewNow s
+              same = case previous of { Just (w, at) -> w == what && now - at < 1.5; _ -> False }
+          when (layout (f s v) /= layout v) $ do
+            unless same $ modifyIORef' history (take 200 . ((what, layout v, page v) :))
+            writeIORef lastEdit (Just (what, now))
+            alter (f s)
+      editKey what f = edit what (\s -> f (keyNow s))
+      onFace what f = editKey what (\k -> editFace k f)
+      onLabel what f = onFace what (\x -> x { look = (look x) { label = f <$> label (look x) } })
+      setPicture p = onFace "picture" (\x -> x { look = (look x) { icon = p } })
+      -- Moving about is not a change, so there is nothing to undo.
+      unlessFilling act = readIORef filling >>= \busy -> unless busy act
+
+  -- Header
+  undoButton <- iconButton "edit-undo-symbolic"
+  on undoButton "clicked" $ readIORef history >>= \case
+    [] -> pure ()
+    (_, l, p) : older -> do
+      writeIORef history older >> writeIORef lastEdit Nothing
+      alter (\v -> v { layout = l, page = p })
+  deckChoice <- dropDown []
+  on1 deckChoice "notify::selected" $ \_ -> unlessFilling $ do
+    s <- scene
+    n <- getChoice deckChoice
+    forM_ (listToMaybe (drop n (decks s))) $ \(d, _) -> writeIORef picked (Just d) >> writeIORef history []
+  status <- text "" >>= \l -> l <$ styled ["quiet"] l
+  heading <- column 0 [text "PowerDeck" >>= \l -> l <$ (styled ["big"] l >> centred l), status <$ centred status]
+  centred heading
+  shine <- slider 0 100 1
+  request 220 (-1) shine
+  on shine "value-changed" $ unlessFilling $ getSlider shine >>= \n -> alter (\v -> v { level = n })
+  dimMinutes <- spin 0 600 5
+  on dimMinutes "value-changed" $ getSpin dimMinutes >>= \n -> edit "dimming" $ \_ v ->
+    v { layout = (layout v) { dimAfter = if n == 0 then Nothing else Just (n * 60) } }
+  dimSlider <- slider 0 100 5
+  on dimSlider "value-changed" $ getSlider dimSlider >>= \n -> edit "dimming" $ \_ v ->
+    v { layout = (layout v) { dimTo = n } }
+  deckBox <- column 6
+    [ heading' "Brightness", pure shine
+    , heading' "Dim after this many minutes", pure dimMinutes, hint "0 keeps it bright."
+    , heading' "Dim to this much of the brightness", pure dimSlider ]
+  pop <- popover
+  setPopoverChild pop deckBox
+  deckButton <- menuButton
+  with' "Deck" (c_menuLabel deckButton)
+  setPopover deckButton pop
+  header <- headerBar
+  packStart header undoButton
+  setTitleWidget header heading
+  packEnd header deckButton
+  packEnd header deckChoice
+  setTitlebar window header
+
+  -- Pages
+  pageList <- listBox
+  styled ["pages"] pageList
+  on1 pageList "row-selected" $ \r -> unless (r == nullPtr) $ unlessFilling $ do
+    s <- scene
+    n <- rowIndex r
+    forM_ (listToMaybe (drop n (M.keys (pages (layout (viewNow s)))))) $ \p ->
+      alter (\v -> fromMaybe v (goTo p v))
+  pageScroll <- scrolling pageList
+  expandY pageScroll
+  addPageButton <- textButton "Add Page"
+  on addPageButton "clicked" $ edit "new page" (const addPage)
+  removePageButton <- textButton "Remove Page"
+  on removePageButton "clicked" $ edit "removed page" (\s -> removePage (page (viewNow s)))
+  sidebar <- column 6 [pure pageScroll, pure addPageButton, pure removePageButton]
+  request 190 (-1) sidebar
+  styled ["field"] sidebar
+
+  -- The deck
+  pageName <- entry
+  styled ["page-name"] pageName
+  on pageName "changed" $ getText pageName >>= \t ->
+    edit "page name" (\s -> renamePage (page (viewNow s)) t)
+  keys <- grid
+  gridGaps keys 14
+  styled ["deck"] keys
+  centred keys
+  cells <- newIORef []
+  explained <- text "Click a key to change it. Drag one onto another to swap them, or drop a picture file on it."
+  styled ["quiet"] explained
+  wrapping 60 explained
+  centre <- column 18 [pure pageName, pure keys, pure explained]
+  centred centre
+  expandX centre
+  expandY centre
+
+  -- The editor
+  keyTitle <- text "" >>= \l -> l <$ styled ["big"] l
+  faceChoice <- dropDown []
+  on1 faceChoice "notify::selected" $ \_ -> unlessFilling $ do
+    s <- scene
+    n <- getChoice faceChoice
+    forM_ (listToMaybe (drop n (faceNumbers s))) $ \f -> alter (chooseFace (keyNow s) f)
+  expandX faceChoice
+  moreFaces <- textButton "Add State"
+  tooltip moreFaces "Give this key another look and action, to switch between when pressed"
+  on moreFaces "clicked" $ editKey "new state" addFace
+  fewerFaces <- textButton "Remove"
+  on fewerFaces "clicked" $ editKey "removed state" removeFace
+  faceRow <- row 6 [pure faceChoice, pure moreFaces, pure fewerFaces]
+
+  pictureButton <- textButton "Choose Picture…"
+  expandX pictureButton
+  on pictureButton "clicked" $ do
+    s <- scene
+    let near = fromMaybe "" (icon (look (faceAt (keyNow s) (viewNow s))))
+    pickIcon window near (setPicture . Just)
+  noPicture <- iconButton "edit-clear-symbolic"
+  tooltip noPicture "Remove the picture"
+  on noPicture "clicked" $ setPicture Nothing
+  pictureRow <- row 6 [pure pictureButton, pure noPicture]
+  pictureWrong <- hint ""
+  labelView <- textView
+  c_acceptsTab labelView 0
+  styled ["field"] labelView
+  request (-1) 54 labelView
+  labelBuffer <- textBuffer labelView
+  on labelBuffer "changed" $ getBuffer labelBuffer >>= \t -> onFace "label" $ \x ->
+    x { look = (look x) { label = if T.null (T.strip t) then Nothing else
+          Just (fromMaybe newLabel (label (look x))) { labelText = t } } }
+  font <- fontButton
+  expandX font
+  on1 font "notify::font-desc" $ \_ -> unlessFilling $ getFont font >>= \f -> onLabel "font" (\l -> l { labelFont = f })
+  size <- spin 4 120 1
+  on size "value-changed" $ getSpin size >>= \n -> onLabel "text size" (\l -> l { labelPixels = n })
+  tooltip size "Text size, in pixels on the deck"
+  ink <- colourButton
+  tooltip ink "Text colour"
+  on1 ink "notify::rgba" $ \_ -> unlessFilling $ getColour ink >>= \c -> onLabel "text colour" (\l -> l { labelColour = c })
+  fontRow <- row 6 [pure font, pure size, pure ink]
+  down <- dropDown ["Top", "Upper middle", "Middle", "Lower middle", "Bottom"]
+  expandX down
+  on1 down "notify::selected" $ \_ -> unlessFilling $ getChoice down >>= \n -> onLabel "position" (\l -> l { labelDown = toEnum n })
+  across <- dropDown ["Left", "Centre", "Right"]
+  expandX across
+  on1 across "notify::selected" $ \_ -> unlessFilling $ getChoice across >>= \n -> onLabel "position" (\l -> l { labelAcross = toEnum n })
+  placeRow <- row 6 [pure down, pure across]
+  paper <- colourButton
+  on1 paper "notify::rgba" $ \_ -> unlessFilling $ getColour paper >>= \c ->
+    onFace "background" (\x -> x { look = (look x) { background = c } })
+  paperRow <- row 6 [text "Background" >>= \l -> l <$ expandX l, pure paper]
+
+  command <- entry
+  with' "Command, such as  fish -c \"translate\"" (c_placeholder command)
+  on command "changed" $ getText command >>= \t -> onFace "command" $
+    setAction (\case { Run _ -> True; _ -> False }) (if T.null (T.strip t) then Nothing else Just (Run t))
+  leadsTo <- dropDown []
+  expandX leadsTo
+  on1 leadsTo "notify::selected" $ \_ -> unlessFilling $ do
+    s <- scene
+    n <- getChoice leadsTo
+    onFace "page to go to" $ setAction (\case { GoTo _ -> True; _ -> False })
+      (GoTo <$> join (listToMaybe (drop n (map fst (destinations s)))))
+  leadsRow <- row 6 [text "Go to page", pure leadsTo]
+  brighter <- spin (-100) 100 5
+  on brighter "value-changed" $ getSpin brighter >>= \n -> onFace "brightness change" $
+    setAction (\case { Brighten _ -> True; _ -> False }) (if n == 0 then Nothing else Just (Brighten n))
+  brighterRow <- row 6 [text "Change brightness by" >>= \l -> l <$ expandX l, pure brighter]
+  becomes <- dropDown []
+  expandX becomes
+  on1 becomes "notify::selected" $ \_ -> unlessFilling $ do
+    s <- scene
+    n <- getChoice becomes
+    onFace "state to switch to" $ setAction (\case { ShowFace _ -> True; _ -> False })
+      (ShowFace <$> join (listToMaybe (drop n (Nothing : map Just (faceNumbers s)))))
+  becomesRow <- row 6 [text "Switch to", pure becomes]
+  unable <- hint ""
+  tryIt <- textButton "Try It"
+  tooltip tryIt "Do what pressing this key does"
+  on tryIt "clicked" $ do
+    s <- scene
+    known <- readTVarIO (views station)
+    forM_ (M.lookup (deckNow s) known) $ \v -> do
+      effects <- atomically (stateTVar v ((\(a, b) -> (b, a)) . press (keyNow s)))
+      mapM_ (carryOut tell) effects
+  clear <- textButton "Clear Key"
+  on clear "clicked" $ editKey "cleared key" clearButton
+  finalRow <- row 6 [tryIt <$ expandX tryIt, clear <$ expandX clear]
+
+  fields <- column 8
+    [ pure keyTitle, pure faceRow
+    , heading' "Picture", pure pictureRow, pure pictureWrong, pure paperRow
+    , heading' "Label", pure labelView, pure fontRow, pure placeRow
+    , heading' "When pressed", pure command, pure leadsRow, pure brighterRow, pure becomesRow, pure unable
+    , pure finalRow ]
+  styled ["field"] fields
+  editor <- scrolling fields
+  request 330 (-1) editor
+
+  -- News
+  newsText <- text ""
+  wrapping 110 newsText
+  expandX newsText
+  dismiss <- iconButton "window-close-symbolic"
+  tooltip dismiss "Dismiss"
+  on dismiss "clicked" $ atomically (writeTVar news Nothing >> writeTVar (trouble station) Nothing)
+  newsRow <- row 8 [pure newsText, pure dismiss]
+  styled ["notice"] newsRow
+
+  body <- row 0 [pure sidebar, pure centre, pure editor]
+  expandY body
+  everything <- column 0 [pure newsRow, pure body]
+  setWindowChild window everything
+
+  let picturesOf v = S.fromList (plain : [look f | p <- M.elems (pages (layout v)), b <- M.elems p, f <- M.elems (faces b)])
+
+      -- Draws off the main thread; the textures are made here once it is done.
+      reelFor spec l = M.lookup l <$> readIORef reels >>= \case
+        Just r -> pure (Just r)
+        Nothing -> M.lookup l <$> readTVarIO drawing >>= \case
+          Nothing -> do
+            a <- async (develop spec l)
+            Nothing <$ atomically (modifyTVar' drawing (M.insert l a))
+          Just a -> poll a >>= \case
+            Just (Right (why, film)) -> do
+              let fs = toList (frames film)
+              ts <- mapM (texture . frameShown) fs
+              let r = Reel (sum (map frameMillis fs)) (zip (drop 1 (scanl (+) 0 (map frameMillis fs))) ts) why
+              atomically (modifyTVar' drawing (M.delete l))
+              Just r <$ modifyIORef' reels (M.insert l r)
+            _ -> pure Nothing
+
+      celAt ms r = case cels r of
+        [(_, t)] -> t
+        cs -> maybe (snd (last cs)) snd (find ((> ms `mod` max 1 (total r)) . fst) cs)
+
+      layKeys spec = do
+        mapM_ (gridRemove keys . cellButton) =<< readIORef cells
+        new <- forM (imageKeys' spec) $ \key@(Key k) -> do
+          b <- button
+          styled ["key"] b
+          clipped b
+          p <- picture cellSize
+          setButtonChild b p
+          shows' <- newIORef nullPtr
+          on b "clicked" $ writeIORef selected key
+          draggable b k (M.member key . current . viewNow <$> scene) (readIORef shows')
+          onDropNumber b $ \from -> unless (from == k) $ do
+            edit "moved key" (const (swapButtons (Key from) key))
+            writeIORef selected key
+          onDropFile b $ \f -> writeIORef selected key >> setPicture (Just f)
+          attach keys b (k `mod` columns spec) (k `div` columns spec)
+          pure (Cell key b p shows')
+        writeIORef cells new
+
+      -- Shows a scene, touching only what differs from the last one.
+      refresh old s = do
+        let differs f = maybe True ((/= f s) . f) old
+            v = viewNow s
+            l = layout v
+            face = faceAt (keyNow s) v
+        when (differs specNow || differs deckNow) $ do
+          forM_ old $ \o -> when (specNow o /= specNow s) $ forgetReels (const False)
+          layKeys (specNow s)
+        when (differs live || differs specNow) $ setLabel status $
+          if live s then T.pack (specName (specNow s)) else "No deck connected"
+        when (differs decks || differs deckNow) $ do
+          visible deckChoice (length (decks s) > 1)
+          setChoices deckChoice (map snd (decks s))
+          setChoice deckChoice (fromMaybe 0 (elemIndex (deckNow s) (map fst (decks s))))
+        when (differs undoNow) $ do
+          sensitive undoButton (isJust (undoNow s))
+          tooltip undoButton (maybe "Nothing to undo" ("Undo: " <>) (undoNow s))
+        when (differs newsNow) $ do
+          visible newsRow (isJust (newsNow s))
+          setLabel newsText (fromMaybe "" (newsNow s))
+        when (differs (level . viewNow)) $ setSlider shine (level v)
+        when (differs (\x -> let y = layout (viewNow x) in (dimAfter y, dimTo y))) $ do
+          setSpin dimMinutes (maybe 0 (`div` 60) (dimAfter l))
+          setSlider dimSlider (dimTo l)
+
+        let titles x = let y = layout (viewNow x) in [(n, pageTitle y n) | n <- M.keys (pages y)]
+        when (differs titles) $ do
+          let clearRows = rowAt pageList 0 >>= \r -> unless (r == nullPtr) (listRemove pageList r >> clearRows)
+          clearRows
+          forM_ (titles s) $ \(_, t) -> text t >>= \x -> ellipsized x >> listAppend pageList x
+          sensitive removePageButton (length (titles s) > 1)
+        when (differs titles || differs (page . viewNow)) $ do
+          selectRow pageList =<< rowAt pageList (fromMaybe 0 (elemIndex (page v) (M.keys (pages l))))
+        -- Leave a field alone while its own typing is what changed.
+        let named x = fromMaybe "" (M.lookup (page (viewNow x)) (pageNames (layout (viewNow x))))
+        when (differs (page . viewNow) || differs named || differs deckNow) $ do
+          with' ("Page " <> T.pack (show (page v))) (c_placeholder pageName)
+          put getText setText pageName (named s)
+
+        when (differs keyNow || differs specNow || differs deckNow) $ readIORef cells >>= mapM_ (\c ->
+          setClass (cellButton c) "selected" (cellKey c == keyNow s))
+        when (differs keyNow || differs (page . viewNow) || differs titles) $
+          setLabel keyTitle ("Key " <> T.pack (show (let Key k = keyNow s in k + 1)) <> " on " <> pageTitle l (page v))
+        when (differs (current . viewNow) || differs specNow || differs deckNow) $ do
+          readIORef cells >>= mapM_ (\c -> do
+            let f = faceAt (cellKey c) v
+            setClass (cellButton c) "unused" (f == emptyFace)
+            tooltip (cellButton c) (describe (cellKey c) f))
+          known <- readIORef reels
+          let wanted = picturesOf v
+          unless (M.keysSet known `S.isSubsetOf` wanted) $ forgetReels (`S.member` wanted)
+
+        when (differs faceNumbers || differs keyNow || differs faceShown) $ do
+          let ns = faceNumbers s
+          setChoices faceChoice ["State " <> T.pack (show n) | n <- ns]
+          setChoice faceChoice (fromMaybe 0 (elemIndex (faceShown s) ns))
+          visible faceChoice (length ns > 1)
+          visible fewerFaces (length ns > 1)
+        when (differs keyNow || differs (page . viewNow) || differs deckNow || differs titles
+              || differs faceNumbers || differs (\x -> faceAt (keyNow x) (viewNow x))) $ do
+          let written = label (look face)
+              shownLabel = fromMaybe newLabel written
+              action pick = listToMaybe [x | Just x <- map pick (actions face)]
+          setButtonText pictureButton (maybe "Choose Picture…" (middle 30 . T.pack . takeFileName) (icon (look face)))
+          tooltip pictureButton (maybe "Choose a picture. Animated WebP and GIF play on the key." T.pack (icon (look face)))
+          visible noPicture (isJust (icon (look face)))
+          put getBuffer setBuffer labelBuffer (maybe "" labelText written)
+          forM_ [fontRow, placeRow] (`sensitive` isJust written)
+          setFont font (labelFont shownLabel)
+          setSpin size (labelPixels shownLabel)
+          setColour ink (labelColour shownLabel)
+          setChoice down (fromEnum (labelDown shownLabel))
+          setChoice across (fromEnum (labelAcross shownLabel))
+          setColour paper (background (look face))
+          put getText setText command (fromMaybe "" (action (\case { Run c -> Just c; _ -> Nothing })))
+          let places = destinations s
+              target = action (\case { GoTo n -> Just n; _ -> Nothing })
+          setChoices leadsTo (map snd places)
+          setChoice leadsTo (fromMaybe 0 (elemIndex target (map fst places)))
+          setSpin brighter (fromMaybe 0 (action (\case { Brighten n -> Just n; _ -> Nothing })))
+          setChoices becomes ("Same state" : ["State " <> T.pack (show n) | n <- faceNumbers s])
+          setChoice becomes (fromMaybe 0 (elemIndex (action (\case { ShowFace n -> Just n; _ -> Nothing }))
+                                                     (Nothing : map Just (faceNumbers s))))
+          visible becomesRow (length (faceNumbers s) > 1)
+          let cannot = [ "press " <> k | PressKeys k <- actions face ] ++ [ "type text" | TypeText _ <- actions face ]
+          visible unable (not (null cannot))
+          setLabel unable ("This key is also meant to " <> T.intercalate " and " cannot
+            <> ". PowerDeck cannot do that yet, but keeps it.")
+          sensitive clear (face /= emptyFace)
+          sensitive tryIt (not (null (actions face)))
+
+      forgetReels keep' = do
+        (stay, go) <- M.partitionWithKey (\l _ -> keep' l) <$> readIORef reels
+        forM_ go (mapM_ (unref . snd) . cels)
+        writeIORef reels stay
+
+      tick = do
+        done <- readTVarIO leaving
+        if done then quit app else do
+          s <- scene
+          old <- readIORef before
+          when (old /= Just s) $ do
+            writeIORef filling True
+            refresh old s `finally` writeIORef filling False
+            writeIORef before (Just s)
+          ms <- floor . (* 1000) <$> getMonotonicTime
+          readIORef cells >>= mapM_ (\c -> do
+            let f = faceAt (cellKey c) (viewNow s)
+            reel <- if f == emptyFace then pure Nothing else reelFor (specNow s) (look f)
+            let next = maybe nullPtr (celAt ms) reel
+            now <- readIORef (cellShows c)
+            -- Until a new look is ready the old one stays, so nothing flickers.
+            when (next /= now && (isJust reel || f == emptyFace)) $ do
+              setPaintable (cellPicture c) next
+              writeIORef (cellShows c) next)
+          problem <- maybe Nothing wrong . M.lookup (look (faceAt (keyNow s) (viewNow s))) <$> readIORef reels
+          visible pictureWrong (isJust problem)
+          forM_ problem (setLabel pictureWrong . T.pack)
+  tick
+  every 33 tick
+  present window
+
+-- Pieces ------------------------------------------------------------------------
+
+heading', hint :: Text -> IO Object
+heading' t = text t >>= \l -> l <$ styled ["section"] l
+hint t = text t >>= \l -> l <$ (styled ["quiet"] l >> wrapping 36 l)
+
+-- | Only sets what is not already there, so that the cursor stays put.
+put :: (Object -> IO Text) -> (Object -> Text -> IO ()) -> Object -> Text -> IO ()
+put get set w t = get w >>= \now -> when (now /= t) (set w t)
+
+newLabel :: Label
+newLabel = Label "" "" 14 (PixelRGB8 255 255 255) Centred Bottom
+
+-- | Every key can be given something to do, with or without a display.
+imageKeys' :: Spec -> [Key]
+imageKeys' spec = take (columns spec * rows spec) (allKeys spec)
+
+faceNumbers :: Scene -> [Int]
+faceNumbers s = maybe [1] (M.keys . faces) (M.lookup (keyNow s) (current (viewNow s)))
+
+faceShown :: Scene -> Int
+faceShown s = maybe 1 showing (M.lookup (keyNow s) (current (viewNow s)))
+
+-- | Where a key can lead. A page that has gone is still listed if it is where
+-- this one leads now.
+destinations :: Scene -> [(Maybe Int, Text)]
+destinations s = (Nothing, "Stay here") : [(Just n, pageTitle l n) | n <- M.keys (pages l)]
+  ++ [ (Just n, "Page " <> T.pack (show n) <> " (missing)")
+     | GoTo n <- actions (faceAt (keyNow s) (viewNow s)), M.notMember n (pages l) ]
+  where l = layout (viewNow s)
+
+-- | Replaces the one action of a kind, keeping the order they run in.
+setAction :: (Action -> Bool) -> Maybe Action -> Face -> Face
+setAction kind new f = f { actions = sorted (maybe id (:) new (filter (not . kind) (actions f))) }
+  where
+    sorted as = [a | n <- [0 .. 5 :: Int], a <- as, order a == n]
+    order = \case { Run _ -> 0; PressKeys _ -> 1; TypeText _ -> 2; Brighten _ -> 3; GoTo _ -> 4; ShowFace _ -> 5 }
+
+describe :: Key -> Face -> Text
+describe (Key k) f = T.intercalate "\n" $ ("Key " <> T.pack (show (k + 1))) :
+  [T.unwords (T.lines (labelText l)) | Just l <- [label (look f)]] ++
+  [c | Run c <- actions f]
+
+middle :: Int -> Text -> Text
+middle n t | T.length t <= n = t
+           | otherwise = T.take (n `div` 2) t <> "…" <> T.takeEnd (n `div` 2 - 1) t
+
+-- | Draws a look for the screen, or its label on red if its picture fails.
+develop :: Spec -> Look -> IO (Maybe String, Animation (Image PixelRGB8))
+develop spec l = drawLookAt fineness side l >>= \case
+  Right film -> pure (Nothing, film)
+  Left why   -> drawLookAt fineness side (withoutPicture l) >>= \case
+    Right film -> pure (Just why, film)
+    Left _     -> pure (Just why, still (generateImage (\_ _ -> PixelRGB8 120 20 20) side side))
+  where side = fromMaybe 72 (keyPixels spec)

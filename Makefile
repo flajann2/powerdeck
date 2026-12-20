@@ -18,9 +18,9 @@
 # The master PKGBUILD lives in packaging/aur/$(PKG_NAME)/; the AUR clone in
 # $(AUR_ROOT)/$(PKG_NAME)/ is only ever written by this Makefile.
 #
-# Releasing (jj with a colocated git repo: git HEAD is jj's @-):
+# Releasing (what master is, see REV below):
 #   1. bump version: in powerdeck.cabal, and a ChangeLog.org entry
-#   2. make readme changelog, then commit (jj commit), so the release commit is @-
+#   2. make readme changelog, then commit, move master there and push it
 #   3. make release
 # =============================================================================
 
@@ -130,7 +130,7 @@ readme-check: ## Fail if .github/README.md doesn't match README.org
 
 # ------------------------------------------------------------- release -------
 
-dist: ## Source tarball of the last commit (git HEAD = jj @-)
+dist: ## Source tarball of what would be released
 	@mkdir -p dist
 	git archive --format=tar.gz --prefix=$(PKG_NAME)-$(VERSION)/ -o $(TARBALL) $(REV)
 	@echo "Created $(TARBALL)"

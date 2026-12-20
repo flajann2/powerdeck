@@ -69,7 +69,9 @@ physical spec (Key k) = case wire spec of
 brightness :: Spec -> Int -> [Report]
 brightness spec percent
   | noDisplay spec = []
-  | wire spec == WireV2 = [Feature (pad 32 (B.pack [3, 8, p]))]
+  -- The Python library sends one byte more than the report holds to all of
+  -- these but the +. It is what is known to work, so it stays.
+  | wire spec == WireV2 = [Feature (pad (if dials spec > 0 then 32 else 33) (B.pack [3, 8, p]))]
   | otherwise = [Feature (pad 17 (B.pack [5, 0x55, 0xaa, 0xd1, 1, p]))]
   where p = fromIntegral (max 0 (min 100 percent))
 

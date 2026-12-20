@@ -20,6 +20,7 @@ import Data.Text qualified as T
 
 import PowerDeck.Command
 import PowerDeck.Deck
+import PowerDeck.HID (HIDError)
 import PowerDeck.Image
 import PowerDeck.Layout
 import PowerDeck.Model
@@ -36,6 +37,7 @@ data Notice
   | CommandFailed String String
   | NotYet Action
   | NoSuch Action
+  | NoBrightness String
   deriving (Eq, Show)
 
 explain :: Notice -> String
@@ -48,6 +50,7 @@ explain = \case
   NotYet a            -> "Not supported yet: " <> show a
   NoSuch (GoTo n)     -> "This button goes to page " <> show n <> ", which does not exist"
   NoSuch (ShowFace n) -> "This button switches to state " <> show n <> ", which does not exist"
+  NoBrightness why    -> "Could not change the brightness, carrying on without: " <> why
   NoSuch a            -> "Does not exist: " <> show a
 
 -- | Pictures are drawn once each and kept, in the background, so changing page
@@ -62,7 +65,7 @@ serve :: (Notice -> IO ()) -> STM Order -> Int -> Layout -> Deck -> IO a
 serve tell orders start l deck = do
   gallery <- Gallery <$> newTVarIO M.empty <*> (newQSem . max 1 . subtract 1 =<< getNumCapabilities)
   let view = fromMaybe (open l) (goTo start (open l))
-  setBrightness deck (level view)
+  shine (level view)
   bracket (async (paint gallery (shown' view))) cancel $ \first' -> do
     painting <- newTVarIO first'
     tell (NowShowing (page view))
@@ -71,6 +74,9 @@ serve tell orders start l deck = do
     loop gallery painting view False `finally` (cancel =<< readTVarIO painting)
   where
     spec = deckSpec deck
+    -- Brightness is not worth stopping for. If the deck has really gone, the
+    -- reader and writer will notice.
+    shine n = setBrightness deck n `catch` \e -> tell (NoBrightness (displayException (e :: HIDError)))
     dimmed v = level v * dimTo l `div` 100
 
     loop gallery painting = go
@@ -83,20 +89,20 @@ serve tell orders start l deck = do
         step' v dim timer =
           atomically ( (Right <$> nextEvent deck) `orElse` (Left . Just <$> orders)
                        `orElse` (Left Nothing <$ (readTVar timer >>= check)) ) >>= \case
-            Left Nothing -> setBrightness deck (dimmed v) >> go v True
+            Left Nothing -> shine (dimmed v) >> go v True
             Left (Just order) -> do
               let v' = case order of
                     ShowPage n -> fromMaybe v (goTo n v)
                     ShowNext   -> nextPage v
-              when (dim || level v' /= level v) $ setBrightness deck (level v')
+              when (dim || level v' /= level v) $ shine (level v')
               repaint v v'
               go v' False
             Right (KeyDown key)
               -- Too dark to see what you are pressing, so this only wakes it.
-              | dim, dimmed v < 20 -> setBrightness deck (level v) >> go v False
+              | dim, dimmed v < 20 -> shine (level v) >> go v False
               | otherwise -> do
                   let (v', effects) = press key v
-                  when (dim || level v' /= level v) $ setBrightness deck (level v')
+                  when (dim || level v' /= level v) $ shine (level v')
                   mapM_ carryOut effects
                   repaint v v'
                   go v' False

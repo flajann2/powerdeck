@@ -53,7 +53,7 @@ instance Exception DeckError where
   displayException (NoSuchKey (Key k)) = "This deck has no display on key " <> show k
 
 -- | Opens a deck for as long as the action runs. If the deck is unplugged, the
--- action is stopped and 'PowerDeck.HID.Disconnected' is thrown.
+-- action is stopped and 'PowerDeck.HID.Refused' is thrown.
 withDeck :: Found -> (Deck -> IO a) -> IO a
 withDeck found use = withTransport found $ \t -> runDeck (foundSpec found) t use
 

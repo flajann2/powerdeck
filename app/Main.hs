@@ -24,7 +24,10 @@ import PowerDeck.Image (Animation (..), Frame (..), Native (..), drawLook)
 import PowerDeck.Image.Cairo (Label (..))
 import PowerDeck.Import
 import PowerDeck.Layout
-import PowerDeck.Model (originalV2)
+import PowerDeck.HID (withTransport)
+import PowerDeck.Model (Wire (..), originalV2)
+import PowerDeck.Protocol
+import PowerDeck.Transport
 
 main :: IO ()
 main = do
@@ -45,6 +48,9 @@ run = \case
   ["list"] -> findDecks >>= \case
     []    -> putStrLn "No supported Stream Deck found."
     found -> forM_ found $ \f -> putStrLn (specName (foundSpec f) <> "  serial " <> foundSerial f)
+  ["doctor"] -> findDecks >>= \case
+    []    -> die "No supported Stream Deck found."
+    d : _ -> doctor d
   ["inspect", file] -> loadKeyArt originalV2 file >>= either die describe
   "play" : args | Right (percent, pairs@(_ : _)) <- parse args -> play percent pairs
   "run" : args | Just o <- options args -> runDeckFrom o
@@ -175,6 +181,7 @@ usage = unlines
   , "powerdeck pages [--pictures DIR]            list every page, and draw each as a PNG; needs no deck"
   , "powerdeck list                              show attached decks"
   , "powerdeck play [--brightness N] KEY=FILE…   show pictures and print key presses"
+  , "powerdeck doctor                            try each kind of message and say what fails"
   , "powerdeck inspect FILE                      describe a picture; needs no deck"
   , ""
   , "run and pages read ~/.streamdeck_ui.json and never change it. Use --settings FILE for"
@@ -189,6 +196,29 @@ pair :: String -> Either () (Key, FilePath)
 pair s = case break (== '=') s of
   (k, '=' : file) | Just n <- readMaybe k, not (null file) -> Right (Key n, file)
   _ -> Left ()
+
+-- | One step at a time, so that a failure points at its cause.
+doctor :: Found -> IO ()
+doctor found = do
+  putStrLn (specName spec <> ", serial " <> foundSerial found)
+  withTransport found $ \t -> do
+    attempt "open" (pure "ok")
+    attempt "read firmware version" (answer (firmwareQuery spec) <$> ask t (firmwareQuery spec))
+    attempt "read serial number" (answer (serialQuery spec) <$> ask t (serialQuery spec))
+    attempt "start image stream" ("ok" <$ mapM_ (send t) (resetKeyStream spec))
+    when (wire spec == WireV2) $ forM_ [32, 33] $ \n ->
+      attempt ("brightness, " <> show (n :: Int) <> " bytes")
+        ("ok" <$ writeFeature t (B.pack (take n ([3, 8, 70] <> repeat 0))))
+    attempt "orange on the top left key"
+      ("ok, is it there?" <$ forM_ (frames (solid spec (PixelRGB8 255 120 0)))
+        (mapM_ (send t) . keyImage spec (Key 0) . nativeBytes . frameShown))
+    attempt "listen for a key" (maybe "ok, none pressed" (const "ok, one pressed") <$> readInput t)
+  where
+    spec = foundSpec found
+    ask t q = readFeature t (queryId q) (queryLength q)
+    attempt what act = do
+      result <- try act
+      putStrLn ("  " <> what <> ": " <> either (\e -> "FAILED, " <> displayException (e :: HIDError)) id result)
 
 describe :: KeyArt -> IO ()
 describe (Animation l fs) = do

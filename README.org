@@ -29,7 +29,7 @@
    text yet, and says so when a button asks for it. It only reads the old
    settings, and forgets button states when it stops.
 
-   A background service with DBus, macrosets and the GTK interface come next.
+   There is no window yet, only the terminal. A background service with DBus, macrosets and the GTK interface come next.
 
    Supported: Original, Original V2, MK.2, Mini, XL, Neo (keys only, not its
    info screen), + (keys, dials and touch events, not drawing on the strip) and
@@ -59,6 +59,7 @@
    cabal run powerdeck -- pages --pictures ~/pages   # and as pictures
    cabal run powerdeck -- run
    cabal run powerdeck -- list
+   cabal run powerdeck -- doctor   # if the deck does not respond
    cabal run powerdeck -- play --brightness 60 0=spin.webp 1=icon.png
    cabal run powerdeck -- inspect spin.webp    # a file, without a deck
    #+end_src

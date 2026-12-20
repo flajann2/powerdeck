@@ -7,6 +7,7 @@ module PowerDeck.Image.Cairo
   , isSvg
   , drawSvg
   , parseColour
+  , fontFile
   ) where
 
 import Codec.Picture (Image (..), PixelRGB8 (..), PixelRGBA8)
@@ -16,6 +17,7 @@ import Data.ByteString.Char8 qualified as BC
 import Data.ByteString.Unsafe qualified as BU
 import Data.Text (Text)
 import Data.Text.Encoding qualified as T
+import Data.Text.Encoding.Error qualified as T
 import Data.Vector.Storable qualified as V
 import Data.Vector.Storable.Mutable qualified as MV
 import Foreign
@@ -28,6 +30,9 @@ foreign import ccall unsafe "pd_colour"
   c_colour :: CString -> Ptr Word8 -> IO CInt
 foreign import ccall safe "pd_text"
   c_text :: CString -> CString -> CInt -> Ptr Word8 -> CInt -> CInt -> CInt -> CInt -> Ptr Word8 -> IO CInt
+
+foreign import ccall safe "pd_font_file"
+  c_fontFile :: CString -> IO CString
 
 data Across = AtLeft | Centred | AtRight
   deriving (Eq, Ord, Show, Enum)
@@ -79,3 +84,10 @@ parseColour t = unsafePerformIO $ B.useAsCString (T.encodeUtf8 t) $ \s ->
     ok <- c_colour s out
     if ok == 0 then pure Nothing else
       (\case { [r, g, b] -> Just (PixelRGB8 r g b); _ -> Nothing }) <$> peekArray 3 out
+
+-- | The file that holds a font, given by name.
+fontFile :: Text -> IO (Maybe Text)
+fontFile t = B.useAsCString (T.encodeUtf8 t) $ \s -> do
+  p <- c_fontFile s
+  if p == nullPtr then pure Nothing else
+    Just . T.decodeUtf8With T.lenientDecode <$> B.packCString p <* free p

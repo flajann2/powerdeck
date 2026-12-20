@@ -5,7 +5,6 @@ module PowerDeck.Station
   , newStation
   , attend
   , settingsNow
-  , guessSpec
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -79,13 +78,3 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
 -- | Everything as it stands, for saving.
 settingsNow :: Station -> STM Settings
 settingsNow station = traverse (fmap remembered . readTVar) . M.delete "" =<< readTVar (views station)
-
--- | Settings do not say which model they are for. This is the smallest deck
--- that has all the keys they mention.
-guessSpec :: Layout -> Spec
-guessSpec l
-  | highest < 6  = mini
-  | highest < 8  = neo
-  | highest < 15 = originalV2
-  | otherwise    = xl
-  where highest = maximum (0 : [k | p <- M.elems (pages l), Key k <- M.keys p])

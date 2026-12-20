@@ -22,6 +22,7 @@ import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.IO qualified as T
 import Foreign (nullPtr)
 import GHC.Clock (getMonotonicTime)
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
@@ -35,6 +36,7 @@ import PowerDeck.Daemon
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
 import PowerDeck.Layout
+import PowerDeck.Mirror
 import PowerDeck.Model
 import PowerDeck.Settings
 import PowerDeck.Station
@@ -45,21 +47,25 @@ main = do
   hSetEncoding stderr utf8
   own <- ownSettings
   loaded <- load
-  let (source, settings, problem) = case loaded of
+  let (source, saved, problem) = case loaded of
         Right (from, s) -> (from, s, Nothing)
         Left why        -> (Nowhere, M.empty, Just why)
+  fresh <- case source of { Own _ -> catchUp saved; _ -> pure Nothing }
+  let settings = fromMaybe saved fresh
   station <- newStation settings
   leaving <- newTVarIO False
   news <- newTVarIO $ case (problem, source) of
     (Just why, _) -> Just ("Your settings could not be read, so nothing will be saved. " <> T.pack why)
     (_, OldProgram f) -> Just (T.pack ("These pages come from " <> takeFileName f
-      <> ". Changes are saved for PowerDeck only, and that file stays as it is."))
+      <> ". Changes are saved there too, so streamdeck-ui stays in step. The file as it is now will be kept as "
+      <> takeFileName f <> ".before-powerdeck."))
+    _ | isJust fresh -> Just "streamdeck-ui has changed these pages since PowerDeck last ran. Its changes are in."
     _ -> Nothing
   let tell n = case n of
         NowShowing _ -> pure ()
         _ -> hPutStrLn stderr (explain n) >> atomically (writeTVar news (Just (T.pack (explain n))))
       keep = if isJust problem then forever (threadDelay maxBound)
-             else keepSaved own station settings (atomically . writeTVar news . Just)
+             else inStep settings (complain news) >> keepSaved own station saved (complain news)
   -- GTK owns the main thread, so signals only leave a note for it.
   forM_ [sigINT, sigTERM, sigHUP] $ \s ->
     installHandler s (Catch (atomically (writeTVar leaving True))) Nothing
@@ -68,21 +74,33 @@ main = do
   -- Whatever was changed in the last moment.
   unless (isJust problem) $ do
     s <- atomically (settingsNow station)
-    when (s /= settings) $ save own s
+    kept <- loadFrom own
+    when (s /= saved && kept /= Right s) $ save own s
+    inStep s (complain news)
   when (code /= 0) $ exitWith (ExitFailure code)
+
+complain :: TVar (Maybe Text) -> Text -> IO ()
+complain news t = T.hPutStrLn stderr t >> atomically (writeTVar news (Just t))
+
+-- | Puts the old program's settings in step with ours.
+inStep :: Settings -> (Text -> IO ()) -> IO ()
+inStep s say = try (reflect s) >>= \case
+  Left e  -> say ("Could not update streamdeck-ui's settings: " <> T.pack (show (e :: IOException)))
+  Right n -> forM_ n (say . T.pack)
 
 -- | Saves shortly after each change, once things settle.
 keepSaved :: FilePath -> Station -> Settings -> (Text -> IO ()) -> IO a
 keepSaved path station = go
   where
-    go saved complain = do
+    go saved say = do
       _ <- atomically $ settingsNow station >>= \s -> check (s /= saved)
       threadDelay 500000
       s <- atomically (settingsNow station)
       try (save path s) >>= \case
-        Left e   -> complain ("Could not save your settings: " <> T.pack (show (e :: IOException)))
+        Left e   -> say ("Could not save your settings: " <> T.pack (show (e :: IOException)))
         Right () -> pure ()
-      go s complain
+      inStep s say
+      go s say
 
 -- What is on show ---------------------------------------------------------------
 

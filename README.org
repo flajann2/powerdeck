@@ -24,8 +24,15 @@
    streamdeck-linux-gui: icons, labels, commands, brightness, page switching,
    button states and dimming.
 
-   Changes are saved in =~/.config/powerdeck/settings.json=. The old program's
-   file is only ever read, and no longer used once that one exists.
+   Changes are saved in =~/.config/powerdeck/settings.json=, and in the old
+   program's =~/.streamdeck_ui.json= too if you have one, so you can go back and
+   forth between the two. In that file only what you changed is changed. It was
+   kept as it was before PowerDeck first wrote to it, with =.before-powerdeck= on
+   the end. What the old program changes is taken over when PowerDeck next
+   starts. Use one at a time: if both change it at once, PowerDeck's version wins
+   and the other is kept with =.conflict= on the end.
+
+   The old program has no page names, so those are in PowerDeck's file only.
 
    Still to come: a background service, so the window need not stay open;
    pressing keys and typing text, which imported buttons keep but cannot do yet;
@@ -92,6 +99,7 @@
    - =Daemon= :: makes a deck follow a shared view of its layout.
    - =Station= :: opens decks as they come, each with its own view.
    - =Settings= :: PowerDeck's own file, readable JSON.
+   - =Mirror= :: keeps the old program's settings in step, both ways.
    - =ui/Main.hs= :: the window. It follows the same view as the deck, so either
      can change it and both show it.
    - =ui/Gtk.hs= :: the little of GTK 4 that takes, called through its C

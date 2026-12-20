@@ -7,6 +7,7 @@ module PowerDeck.Settings
   , load
   , loadFrom
   , save
+  , replaceFile
   , encodeSettings
   , decodeSettings
   , showColour
@@ -69,15 +70,23 @@ loadFrom path = try (B.readFile path) >>= \case
       Just (Object o) -> KM.member "powerdeck" o
       _ -> False
 
--- | Writes in one go, so a crash cannot leave half a file, and keeps the one
--- before as @settings.json.bak@.
+-- | Keeps the settings before as @settings.json.bak@.
 save :: FilePath -> Settings -> IO ()
 save path s = do
   createDirectoryIfMissing True (takeDirectory path)
-  real <- canonicalizePath path      -- it may be a link into a dotfiles repository
-  B.writeFile (real <.> "new") (encodeSettings s)
+  real <- canonicalizePath path
   there <- doesFileExist real
   when there $ copyFile real (real <.> "bak")
+  replaceFile path (encodeSettings s)
+
+-- | Writes in one go, so a crash cannot leave half a file. If the path is a
+-- link, into a dotfiles repository perhaps, it stays one.
+replaceFile :: FilePath -> ByteString -> IO ()
+replaceFile path bytes = do
+  real <- canonicalizePath path
+  there <- doesFileExist real
+  B.writeFile (real <.> "new") bytes
+  when there $ copyPermissions real (real <.> "new")
   renameFile (real <.> "new") real
 
 version :: Int

@@ -27,7 +27,7 @@ import PowerDeck.HID (withTransport)
 import PowerDeck.Model (Wire (..), originalV2)
 import PowerDeck.Protocol
 import PowerDeck.Settings
-import PowerDeck.Station (guessSpec)
+import PowerDeck.Mirror
 import PowerDeck.Transport
 
 main :: IO ()
@@ -81,7 +81,7 @@ choose o = do
   (path, found) <- case settings o of
     Just f  -> (,) f <$> (loadFrom f >>= either die pure)
     Nothing -> load >>= either die pure >>= \case
-      (Own f, s)        -> pure (f, s)
+      (Own f, s)        -> (,) f . fromMaybe s <$> catchUp s
       (OldProgram f, s) -> pure (f, s)
       (Nowhere, _)      -> die "There are no settings yet. Make some with powerdeck-ui."
   putStrLn ("Using " <> path)

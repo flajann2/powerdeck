@@ -5,5 +5,5 @@ Comment=Set up and run a Stream Deck
 Exec=powerdeck-ui
 Icon=de.atomlogik.PowerDeck
 StartupNotify=true
-Categories=Utility;Settings;GTK;
+Categories=Utility;
 Keywords=streamdeck;elgato;macro;

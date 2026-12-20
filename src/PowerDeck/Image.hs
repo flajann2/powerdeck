@@ -1,6 +1,6 @@
 -- | From a picture file to bytes a deck can show.
 --
--- WebP goes through libwebp; GIF, PNG, JPEG, BMP, TIFF, TGA and the rest
+-- WebP goes through libwebp and SVG through librsvg; GIF, PNG, JPEG, BMP, TIFF, TGA and the rest
 -- through JuicyPixels. Stills are just animations with one frame.
 module PowerDeck.Image
   ( -- * Animations
@@ -13,6 +13,7 @@ module PowerDeck.Image
   , Native (..)
   , loadKeyArt
   , keyArt
+  , drawLook
   , solid
     -- * The stages
   , decode
@@ -24,7 +25,7 @@ import Codec.Picture
 import Codec.Picture.Gif (getDelaysGifImages)
 import Codec.Picture.Jpg (encodeDirectJpegAtQualityWithMetadata)
 import Codec.Picture.Metadata (mkDpiMetadata)
-import Codec.Picture.Types (convertImage)
+import Codec.Picture.Types (convertImage, pixelMapXY)
 import Control.Exception (IOException, evaluate, try)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -35,8 +36,10 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe)
 
+import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
 import PowerDeck.Image.WebP
+import PowerDeck.Layout (Look (..))
 import PowerDeck.Model
 
 data Loops = Forever | Times Int
@@ -70,7 +73,28 @@ loadKeyArt spec path = try (B.readFile path) >>= \case
 keyArt :: Spec -> ByteString -> IO (Either String KeyArt)
 keyArt spec = case keyPixels spec of
   Nothing   -> const (pure (Left (specName spec <> " has no key displays")))
-  Just side -> decode (toNative spec . fitSquare (PixelRGB8 0 0 0) side)
+  Just side -> decode side (toNative spec . fitSquare (PixelRGB8 0 0 0) side)
+
+-- | Draws a button as it should look to someone holding the deck: background,
+-- then picture, then label.
+drawLook :: Int -> Look -> IO (Either String (Animation (Image PixelRGB8)))
+drawLook side l = do
+  written <- traverse (drawLabel side) (label l)
+  let finish = maybe id over written
+  case icon l of
+    Nothing   -> pure (Right (still (finish (generateImage (\_ _ -> background l) side side))))
+    Just path -> try (B.readFile path) >>= \case
+      Left e  -> pure (Left (show (e :: IOException)))
+      Right b -> first ((path <> ": ") <>)
+                   <$> decode side (finish . fitSquare (background l) side) b
+
+-- | Lays one picture over another of the same size.
+over :: Image PixelRGBA8 -> Image PixelRGB8 -> Image PixelRGB8
+over top = pixelMapXY $ \x y (PixelRGB8 r g b) ->
+  let PixelRGBA8 r' g' b' a = pixelAt top x y
+      mix o n = fromIntegral ((fromIntegral n * alpha + fromIntegral o * (255 - alpha) + 127) `div` 255)
+        where alpha = fromIntegral a :: Int
+  in PixelRGB8 (mix r r') (mix g g') (mix b b')
 
 -- | One colour across the whole key.
 solid :: Spec -> PixelRGB8 -> KeyArt
@@ -78,11 +102,13 @@ solid spec colour = still . toNative spec $ generateImage (\_ _ -> colour) side 
   where side = fromMaybe 1 (keyPixels spec)
 
 -- | Decodes any supported format, passing each full-size frame through a
--- function straight away so that only its result is kept.
-decode :: (Image PixelRGBA8 -> a) -> ByteString -> IO (Either String (Animation a))
-decode f bytes
+-- function straight away so that only its result is kept. SVG has no size of its
+-- own here, so it is drawn at the one given.
+decode :: Int -> (Image PixelRGBA8 -> a) -> ByteString -> IO (Either String (Animation a))
+decode side f bytes
   | isWebP bytes = (>>= fromWebP) <$> decodeWebP f bytes
   | isGif bytes  = traverse (traverseFrames (evaluate . f)) (animatedGif bytes)
+  | isSvg bytes  = traverse (fmap still . evaluate . f) =<< drawSvg side bytes
   | otherwise    = traverse (fmap still . evaluate . f . convertRGBA8)
                      (first (const "not a picture in a format I can read") (decodeImage bytes))
   where

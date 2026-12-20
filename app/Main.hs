@@ -1,22 +1,35 @@
 module Main (main) where
 
-import Control.Concurrent.STM (atomically)
-import Control.Exception (Exception (..), SomeAsyncException, SomeException, catch, fromException, throwIO)
-import Control.Monad (forM_, forever)
+import Codec.Picture
+import Control.Concurrent (forkIO)
+import Control.Concurrent.STM
+import Control.Exception (Exception (..), IOException, SomeAsyncException, SomeException, catch, throwIO, try)
+import Control.Monad (forM_, forever, when)
 import Data.ByteString qualified as B
+import Data.List (intercalate)
 import Data.List.NonEmpty qualified as NE
+import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe)
+import Data.Text qualified as T
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
-import System.Exit (die)
+import System.Exit (ExitCode, die)
+import System.FilePath (takeFileName, (</>))
 import System.IO
 import Text.Read (readMaybe)
 
 import PowerDeck
-import PowerDeck.Image (Animation (..), Frame (..), Native (..))
+import PowerDeck.Daemon
+import PowerDeck.Image (Animation (..), Frame (..), Native (..), drawLook)
+import PowerDeck.Image.Cairo (Label (..))
+import PowerDeck.Import
+import PowerDeck.Layout
 import PowerDeck.Model (originalV2)
 
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
+  mapM_ (`hSetEncoding` utf8) [stdout, stderr]   -- labels may be in any language
   (getArgs >>= run) `catch` \e -> case fromException e of
     Just a  -> throwIO (a :: SomeAsyncException)
     Nothing -> report e
@@ -24,6 +37,7 @@ main = do
     report :: SomeException -> IO ()
     report e | Just h <- fromException e = die (displayException (h :: HIDError))
              | Just d <- fromException e = die (displayException (d :: DeckError))
+             | Just x <- fromException e = throwIO (x :: ExitCode)
              | otherwise = throwIO e
 
 run :: [String] -> IO ()
@@ -33,14 +47,138 @@ run = \case
     found -> forM_ found $ \f -> putStrLn (specName (foundSpec f) <> "  serial " <> foundSerial f)
   ["inspect", file] -> loadKeyArt originalV2 file >>= either die describe
   "play" : args | Right (percent, pairs@(_ : _)) <- parse args -> play percent pairs
+  "run" : args | Just o <- options args -> runDeckFrom o
+  "pages" : args | Just o <- options args, pageWanted o == Nothing -> listPages o
   _ -> die usage
+
+data Options = Options
+  { settings   :: Maybe FilePath
+  , serial     :: Maybe String
+  , pageWanted :: Maybe Int
+  , pictures   :: Maybe FilePath
+  }
+
+options :: [String] -> Maybe Options
+options = go (Options Nothing Nothing Nothing Nothing)
+  where
+    go o = \case
+      [] -> Just o
+      "--settings" : f : rest -> go o { settings = Just f } rest
+      "--deck" : d : rest     -> go o { serial = Just d } rest
+      "--page" : n : rest | Just p <- readMaybe n -> go o { pageWanted = Just p } rest
+      "--pictures" : d : rest -> go o { pictures = Just d } rest
+      _ -> Nothing
+
+load :: Options -> IO (M.Map String Layout)
+load o = do
+  path <- maybe defaultSettings pure (settings o)
+  found <- layouts <$> (readSettings path >>= either die pure)
+  case serial o of
+    Just d | Just l <- M.lookup d found -> pure (M.singleton d l)
+           | otherwise -> die ("No deck " <> d <> " in " <> path <> ". It has: " <> unwords (M.keys found))
+    Nothing | M.null found -> die ("No decks in " <> path)
+            | otherwise -> pure found
+
+-- | Uses the settings saved for this very deck, or the only ones there are.
+runDeckFrom :: Options -> IO ()
+runDeckFrom o = do
+  known <- load o
+  decks <- findDecks
+  let matches = [ (d, l) | d <- decks, Just l <- [M.lookup (foundSerial d) known] ]
+  case (matches, decks, M.elems known) of
+    (_, [], _)              -> die "No supported Stream Deck found."
+    ((d, l) : _, _, _)      -> go d l
+    ([], d : _, [l])        -> go d l
+    _ -> die ("None of the decks in the settings is attached. Choose one with --deck: " <> unwords (M.keys known))
+  where
+    go found l = withDeck found $ \deck -> do
+      let numbers = M.keys (pages l)
+          start = fromMaybe (firstPage l) (pageWanted o)
+      when (start `notElem` numbers) $ die ("There is no page " <> show start <> ", only " <> unwords (map show numbers))
+      putStrLn (specName (foundSpec found) <> " ready with " <> show (length numbers) <> " page(s).")
+      putStrLn "Enter shows the next page, a number shows that page, Ctrl-C stops."
+      orders <- newTQueueIO
+      _ <- forkIO (typed orders)
+      serve (putStrLn . explain) (readTQueue orders) start l deck
+    typed orders = do
+      line <- try getLine
+      case line of
+        Left e -> let _ = e :: IOException in pure ()    -- no terminal: fine
+        Right s -> do
+          case (words s, readMaybe s) of
+            ([], _)     -> atomically (writeTQueue orders ShowNext)
+            (_, Just n) -> atomically (writeTQueue orders (ShowPage n))
+            _           -> pure ()
+          typed orders
+
+listPages :: Options -> IO ()
+listPages o = do
+  known <- load o
+  forM_ (M.toList known) $ \(name, l) -> do
+    putStrLn ("Deck " <> name <> ": " <> show (M.size (pages l)) <> " page(s), starts on page "
+              <> show (firstPage l) <> ", brightness " <> show (brightnessLevel l) <> "%")
+    forM_ (M.toList (pages l)) $ \(n, p) -> do
+      let used = M.filter (any inUse . faces) p
+      putStrLn ("\nPage " <> show n <> if M.null used then " (empty)" else "")
+      forM_ (M.toList used) $ \(k, b) -> forM_ (M.toList (M.filter inUse (faces b))) $ \(s, f) ->
+        putStrLn ("  key " <> show k <> (if M.size (faces b) > 1 then ", state " <> show s else "") <> ": " <> summary f)
+      forM_ (pictures o) $ \dir -> do
+        createDirectoryIfMissing True dir
+        let file = dir </> (name <> "-page-" <> show n <> ".png")
+        savePage file p
+        putStrLn ("  drawn to " <> file)
+    putStrLn ""
+
+inUse :: Face -> Bool
+inUse f = look f /= plain || not (null (actions f))
+
+summary :: Face -> String
+summary (Face l as) = intercalate " | " (concat
+  [ [ "\"" <> T.unpack (T.intercalate (T.pack " / ") (T.lines (labelText t))) <> "\"" | Just t <- [label l] ]
+  , [ takeFileName i | Just i <- [icon l] ]
+  , map (\case
+      Run c       -> "runs " <> T.unpack c
+      PressKeys k -> "presses " <> T.unpack k <> " (not supported yet)"
+      TypeText _  -> "types text (not supported yet)"
+      Brighten n  -> "brightness " <> (if n > 0 then "+" else "") <> show n
+      GoTo n      -> "goes to page " <> show n
+      ShowFace n  -> "switches to state " <> show n) as ])
+
+-- | A picture of a whole page, first frames only.
+savePage :: FilePath -> Page -> IO ()
+savePage file p = do
+  drawn <- M.traverseWithKey (\k l -> drawLook side l >>= \case
+    Right a  -> pure (frameShown (NE.head (frames a)))
+    Left why -> do
+      putStrLn ("  key " <> show k <> " cannot show its picture: " <> why)
+      either (const (generateImage (\_ _ -> PixelRGB8 120 20 20) side side)) (frameShown . NE.head . frames)
+        <$> drawLook side (withoutPicture l)) (looks p)
+  let pixel x y
+        | gx >= gap, gy >= gap, Just i <- M.lookup (Key (row * cols + col)) drawn = pixelAt i (gx - gap) (gy - gap)
+        | otherwise = PixelRGB8 40 40 44
+        where (col, gx) = x `divMod` (side + gap)
+              (row, gy) = y `divMod` (side + gap)
+  writePng file (generateImage pixel (cols * (side + gap) + gap) (rowCount * (side + gap) + gap))
+  where
+    gap = 10
+    highest = maximum (0 : [k | Key k <- M.keys p])
+    -- The settings do not say which model they are for, so guess from the keys.
+    (cols, rowCount, side)
+      | highest < 6  = (3, 2, 80)
+      | highest < 8  = (4, 2, 96)
+      | highest < 15 = (5, 3, 72)
+      | otherwise    = (8, 4, 96)
 
 usage :: String
 usage = unlines
-  [ "powerdeck list                              show attached decks"
+  [ "powerdeck run [--page N]                    use your streamdeck-ui pages on the deck"
+  , "powerdeck pages [--pictures DIR]            list every page, and draw each as a PNG; needs no deck"
+  , "powerdeck list                              show attached decks"
   , "powerdeck play [--brightness N] KEY=FILE…   show pictures and print key presses"
   , "powerdeck inspect FILE                      describe a picture; needs no deck"
   , ""
+  , "run and pages read ~/.streamdeck_ui.json and never change it. Use --settings FILE for"
+  , "another file, and --deck SERIAL if it holds several decks."
   , "Keys count from 0 at the top left. WebP and GIF files may be animated." ]
 
 parse :: [String] -> Either () (Maybe Int, [(Key, FilePath)])

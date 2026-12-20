@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # What PowerDeck is written for: Arch as it is today, and a current GHC.
+  arch:
+    name: Arch, GHC 9.14.1
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    env:
+      LANG: C.UTF-8
+      GHC: 9.14.1
+    steps:
+      - name: Install libraries
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git curl tar gmp ncurses \
+            gtk4 hidapi libwebp librsvg pango ttf-liberation \
+            xorg-server-xvfb dbus adwaita-icon-theme procps-ng
+      - uses: actions/checkout@v4
+      - name: Install GHC and cabal
+        run: |
+          curl -fsSL https://downloads.haskell.org/~ghcup/x86_64-linux-ghcup -o /usr/local/bin/ghcup
+          chmod +x /usr/local/bin/ghcup
+          ghcup install ghc "$GHC" --set
+          ghcup install cabal latest --set
+          ghcup whereis --directory ghc "$GHC" >> "$GITHUB_PATH"
+          ghcup whereis bindir >> "$GITHUB_PATH"
+      - name: Plan
+        run: |
+          cabal update
+          cabal build all --enable-tests --dry-run
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cabal/store
+            ~/.local/state/cabal/store
+          key: arch-${{ env.GHC }}-${{ hashFiles('dist-newstyle/cache/plan.json') }}
+          restore-keys: arch-${{ env.GHC }}-
+      - name: Build
+        run: cabal build all --enable-tests
+      - name: Test
+        run: cabal test --enable-tests --test-show-details=direct
+      - name: Open the window
+        run: |
+          export XDG_CONFIG_HOME="$PWD/dist-newstyle/config" STREAMDECK_UI_CONFIG="$PWD/test/fixtures/settings-v2.json"
+          export GSK_RENDERER=cairo GDK_BACKEND=x11 DISPLAY=:9
+          Xvfb :9 -screen 0 1280x800x24 & sleep 2
+          ui="$(cabal list-bin exe:powerdeck-ui --enable-tests)"
+          dbus-run-session -- sh -c '"$1" & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui"

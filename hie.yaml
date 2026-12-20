@@ -1,0 +1,3 @@
+# Without this, editors may guess from whatever else is lying about.
+cradle:
+  cabal:

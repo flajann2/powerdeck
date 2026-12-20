@@ -69,7 +69,7 @@ What is sent to each is tested against what the Python library sends. Studio and
 
 It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC.
 
-``` fish
+```
 git clone https://github.com/flajann2/powerdeck
 cd powerdeck
 make install        # again after each update; make uninstall undoes it
@@ -79,7 +79,7 @@ This puts PowerDeck in `~/.local/bin` and in your launcher, and has systemd star
 
 If the deck cannot be opened, it may need this rule. If streamdeck-ui works for you, you have one already.
 
-``` fish
+```
 sudo cp packaging/70-powerdeck.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules; and sudo udevadm trigger
 ```
@@ -88,7 +88,7 @@ Only one program can use a deck at a time, so quit streamdeck-ui first, and stop
 
 ## Using it
 
-``` fish
+```
 make run                      # the window
 make background               # only the icon
 make pages                    # every page, as text

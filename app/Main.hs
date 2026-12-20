@@ -33,7 +33,7 @@ main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
   mapM_ (`hSetEncoding` utf8) [stdout, stderr]   -- labels may be in any language
-  (getArgs >>= run) `catch` \e -> case fromException e of
+  stoppingCleanly (getArgs >>= run) `catch` \e -> case fromException e of
     Just a  -> throwIO (a :: SomeAsyncException)
     Nothing -> report e
   where

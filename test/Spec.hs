@@ -19,6 +19,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory (removeFile)
+import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
 import System.Process (readProcess)
 import System.Timeout (timeout)
 import Test.Hspec hiding (Spec)
@@ -248,6 +249,12 @@ main = do
         case r of
           Just (Left (Refused _ _)) -> pure ()
           _ -> expectationFailure "expected Refused"
+      forM_ [("asked to stop", sigTERM), ("its terminal closes", sigHUP)] $ \(when', signal) ->
+        it ("puts the deck in order when " <> when') $ do
+          (t, sent, _) <- fake 0
+          r <- try (stoppingCleanly (runDeck originalV2 t (\_ -> raiseSignal signal >> threadDelay 2000000)))
+          r `shouldBe` Left UserInterrupt
+          (B.take 2 . head <$> readIORef sent) `shouldReturn` B.pack [3, 2]
       it "refuses keys that are not there" $ do
         (t, _, _) <- fake 0
         runDeck mini t (\d -> clearKey d (Key 6)) `shouldThrow` (\(NoSuchKey k) -> k == Key 6)

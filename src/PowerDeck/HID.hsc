@@ -55,7 +55,8 @@ instance Exception HIDError where
     CannotOpen path why -> "Cannot open the deck at " <> show path <> " (" <> why
       <> "). Is another Stream Deck program running, or is the udev rule missing?"
     Refused what why -> "The deck stopped responding: " <> what <> " failed (" <> why
-      <> "). Was it unplugged, or has another program taken it?"
+      <> "). If it is still plugged in, unplug it, wait a moment and plug it back in. Decks can"
+      <> " get stuck like this when a program using them is killed."
 
 data Found = Found
   { foundPath   :: ByteString
@@ -119,4 +120,6 @@ patiently act = go (3 :: Int)
 reason :: Ptr HidDevice -> IO String
 reason h = do
   p <- c_error h
-  if p == nullPtr then pure "no reason given" else peekCWString p
+  why <- if p == nullPtr then pure "" else peekCWString p
+  -- The libusb backend only ever says this, up to at least 0.15.
+  pure (if null why || why == "hid_error is not implemented yet" then "no reason given" else why)

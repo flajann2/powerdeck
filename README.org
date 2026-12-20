@@ -64,6 +64,9 @@
    cabal run powerdeck -- inspect spin.webp    # a file, without a deck
    #+end_src
 
+   If =doctor= says the deck refuses messages, unplug it and plug it back in.
+   Decks get stuck like that when a program using them is killed outright.
+
    While =run= is going, Enter shows the next page and a number shows that page,
    so pages that no button leads to can be reached too.
 

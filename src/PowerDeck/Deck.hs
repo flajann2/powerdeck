@@ -11,6 +11,7 @@ module PowerDeck.Deck
   , deckSpec
   , withDeck
   , runDeck
+  , stoppingCleanly
   , setKey
   , clearKey
   , setBrightness
@@ -20,7 +21,7 @@ module PowerDeck.Deck
   ) where
 
 import Codec.Picture (PixelRGB8 (..))
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (myThreadId, threadDelay)
 import Control.Concurrent.Async
 import Control.Concurrent.MVar
 import Control.Concurrent.STM
@@ -30,6 +31,7 @@ import Data.Foldable (toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
 import GHC.Clock (getMonotonicTime)
+import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigTERM)
 
 import PowerDeck.HID (Found (..), withTransport)
 import PowerDeck.Image
@@ -70,6 +72,17 @@ runDeck spec t use = do
   -- The workers only ever end by throwing, which 'race' passes on.
   either (\() -> error "PowerDeck.Deck: workers stopped") id
     <$> race workers (use deck) `finally` tidy
+
+-- | Lets a program be told to stop, or lose its terminal, and still put its
+-- deck in order first. One killed outright can leave a deck refusing feature
+-- reports until it is unplugged. Ctrl-C already works this way in GHC.
+stoppingCleanly :: IO a -> IO a
+stoppingCleanly act = do
+  me <- myThreadId
+  let handler = Catch (throwTo me UserInterrupt)
+      during signal = bracket (installHandler signal handler Nothing)
+                              (\old -> installHandler signal old Nothing) . const
+  during sigTERM (during sigHUP act)
 
 transmit :: Deck -> [Report] -> IO ()
 transmit deck rs = withMVar (pipe deck) $ \_ -> mapM_ (send (transport deck)) rs

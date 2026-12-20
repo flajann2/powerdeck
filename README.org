@@ -109,6 +109,8 @@
    - =Image= :: decodes, scales and encodes. A still is a one-frame animation.
      WebP uses libwebp directly, SVG and labels librsvg and Pango, everything
      else JuicyPixels.
+   - =Gallery= :: draws buttons in the background and keeps them. Pictures are read
+     once, and only lettered again when a label changes.
    - =Layout= :: pages, buttons and their faces. A key press is a pure step to
      the next view, plus effects to carry out.
    - =Import= :: turns streamdeck-ui settings into a layout.

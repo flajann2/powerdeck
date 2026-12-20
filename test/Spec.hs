@@ -3,7 +3,7 @@ module Main (main) where
 
 import Codec.Picture
 import Control.Concurrent
-import Control.Concurrent.Async (race_)
+import Control.Concurrent.Async (race_, wait)
 import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
@@ -13,7 +13,9 @@ import Data.ByteString qualified as B
 import Data.Foldable (toList)
 import Data.IORef
 import Data.List qualified
+import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
+import Data.Set qualified as S
 import Data.Text (isInfixOf, isSuffixOf, pack)
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
@@ -30,6 +32,7 @@ import PowerDeck
 import PowerDeck.Command
 import PowerDeck.Daemon
 import PowerDeck.Deck
+import PowerDeck.Gallery
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
@@ -315,6 +318,20 @@ main = do
           putMVar input (down 0) >> putMVar input (down 1) >> threadDelay 300000
         readFile file `shouldReturn` "it works\n"
         [c | CommandFailed c _ <- notes] `shouldBe` ["no-such-program"]
+      it "keeps the picture up, and reads it once, while its label is typed" $ do
+        g <- newGallery 1 72 (\_ film -> pure film)
+        let l t = plain { icon = Just (fixture "moving.webp"), label = (\x -> Label x "" 14 (PixelRGB8 255 255 255) Centred Middle) <$> t }
+            lettered t = Layout (M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face (l t) []))))) M.empty 1 80 Nothing 10
+        a <- art g (l Nothing) >>= wait
+        b <- art g (l (Just "Hi")) >>= wait
+        (map frameMillis (toList (frames a)) == map frameMillis (toList (frames b)), a == b) `shouldBe` (True, False)
+        length <$> keepOnly g (S.singleton (l Nothing)) `shouldReturn` 1
+        (sent, _) <- with (lettered Nothing) $ \sent _ view -> do
+          forget sent
+          forM_ ["H", "Ha", "Ham"] $ \t -> atomically (modifyTVar' view (\v -> v { layout = lettered (Just t) })) >> threadDelay 30000
+          threadDelay 200000
+        let dark = (nativeBytes (frameShown (NE.head (frames (solid originalV2 (PixelRGB8 0 0 0))))))
+        [() | x <- sent, B.index x 1 == 7, B.take (B.length dark) (B.drop 8 x) == dark] `shouldBe` []
       it "shows a label when the picture is missing" $ do
         let lost = (two Nothing) { pages = M.singleton 1 (M.singleton (Key 2) (Button 1 (M.singleton 1 (Face (say "x") { icon = Just "/nowhere.png" } [])))) }
         (sent, notes) <- with lost $ \_ _ _ -> threadDelay 300000

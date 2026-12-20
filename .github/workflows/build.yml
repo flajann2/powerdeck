@@ -89,3 +89,17 @@ jobs:
           grep ExecStart /usr/lib/systemd/user/powerdeck.service
           powerdeck pages --settings test/fixtures/settings-v2.json
           powerdeck inspect test/fixtures/moving.webp
+      - name: Build and install powerdeck-bin from it
+        run: |
+          make bin-tarball BIN_PKG="$(ls /tmp/pkg/powerdeck-[0-9]*.pkg.tar.zst)"
+          mkdir /tmp/bin
+          cp packaging/aur/powerdeck-bin/PKGBUILD dist/*-linux-x86_64.tar.gz /tmp/bin/
+          chown -R builder /tmp/bin
+          pacman -Ql powerdeck | cut -d' ' -f2 | sort > /tmp/source-files
+          cd /tmp/bin
+          sudo -u builder makepkg -s --noconfirm --skipchecksums
+          namcap PKGBUILD *.pkg.tar.zst
+          pacman -R --noconfirm powerdeck
+          pacman -U --noconfirm *.pkg.tar.zst
+          pacman -Ql powerdeck-bin | cut -d' ' -f2 | sort | diff /tmp/source-files - || true
+          powerdeck inspect "$GITHUB_WORKSPACE/test/fixtures/moving.webp"

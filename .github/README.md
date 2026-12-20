@@ -114,6 +114,7 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 ## Packages
 
 - **AUR**: the PKGBUILD is in `packaging/aur/powerdeck`. `make release` tags a version and publishes it, and asks before each.
+- **AUR, already built**: after that, `make aur-bin-publish` puts the built files on the GitHub release and publishes `powerdeck-bin`, which installs them.
 - **Hackage**: `make upload-candidate` puts up a version to look over, `make publish` makes it permanent, and `make docs-publish` adds the documentation.
 - **Flathub**: see `packaging/flatpak/README.org`.
 

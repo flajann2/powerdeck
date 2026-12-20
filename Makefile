@@ -45,6 +45,16 @@ PKGREL        ?= 1
 AUR_SRC       := packaging/aur/$(PKG_NAME)
 AUR_DEST      := $(AUR_ROOT)/$(PKG_NAME)
 
+# The already built package, powerdeck-bin. BIN_PKGREL goes up when it has to be
+# rebuilt for the same version, because Arch changed a library.
+GITHUB_REPO   ?= flajann2/powerdeck
+BIN_PKGREL    ?= 1
+BIN_NAME      := $(PKG_NAME)-$(VERSION)-$(BIN_PKGREL)-linux-x86_64
+BIN_TARBALL   := dist/$(BIN_NAME).tar.gz
+BIN_PKG       ?=
+AUR_BIN_SRC   := packaging/aur/$(PKG_NAME)-bin
+AUR_BIN_DEST  := $(AUR_ROOT)/$(PKG_NAME)-bin
+
 FLATPAK_ID    := de.atomlogik.PowerDeck
 FLATPAK_DIR   := packaging/flatpak
 FLATPAK_YAML  := $(FLATPAK_DIR)/$(FLATPAK_ID).yaml
@@ -64,19 +74,20 @@ README_MD     := .github/README.md
         readme readme-check dist tag tag-push \
         changelog sdist upload-candidate publish docs-candidate docs-publish \
         aur-prepare aur-check aur-test aur-publish release tag-check \
+        bin-tarball bin-upload aur-bin-prepare aur-bin-test aur-bin-publish \
         flatpak-manifest flatpak-sources flatpak flatpak-run flatpak-lint metainfo-check flathub \
         clean clean-aur distclean
 
 # ---------------------------------------------------------------- info -------
 
 help: ## List the targets
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 version: ## Print the version from the .cabal file
 	@echo $(VERSION)
 
 deps: ## Install what it needs to build and run (Arch, via aura)
-	aura -S --needed gtk4 hidapi libwebp pango librsvg cabal-install pandoc namcap
+	aura -S --needed gtk4 hidapi libwebp pango librsvg cabal-install pandoc namcap github-cli
 
 # --------------------------------------------------------------- build -------
 
@@ -185,7 +196,7 @@ docs-publish: ## Build Haddock docs and upload them to the published release
 aur-prepare: ## Set pkgver, update checksums and .SRCINFO in the AUR clone
 	@test -d $(AUR_DEST)/.git || \
 	  { echo "No AUR clone at $(AUR_DEST); run:"; \
-	    echo "  git clone ssh://aur@aur.archlinux.org/$(PKG_NAME).git $(AUR_DEST)"; exit 1; }
+	    echo "  git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/$(PKG_NAME).git $(AUR_DEST)"; exit 1; }
 	@git ls-remote --exit-code --tags $(GITHUB_REMOTE) $(TAG) >/dev/null || \
 	  { echo "$(TAG) is not on $(GITHUB_REMOTE); run 'make tag tag-push' first."; exit 1; }
 	sed -i -E 's/^pkgver=.*/pkgver=$(VERSION)/; s/^pkgrel=.*/pkgrel=$(PKGREL)/' $(AUR_SRC)/PKGBUILD
@@ -214,6 +225,68 @@ release: tag-check readme-check build test ## Tag, push tag, publish to the AUR 
 	  read ans; [ "$$ans" = "y" ] || { echo "Aborted."; exit 1; }
 	$(MAKE) tag tag-push
 	$(MAKE) aur-publish
+
+# ------------------------------------------------------------- AUR -bin ------
+# Takes what the powerdeck package builds from the tag, puts it on the GitHub
+# release, and publishes powerdeck-bin, which only downloads and installs it.
+
+bin-tarball: $(BIN_TARBALL) ## Build the tag as a package, and make a tarball of its files
+
+# BIN_PKG=<file> uses a package that is already built.
+$(BIN_TARBALL):
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; pkg="$(BIN_PKG)"; \
+	  if [ -z "$$pkg" ]; then \
+	    grep -qx 'pkgver=$(VERSION)' $(AUR_SRC)/PKGBUILD || \
+	      { echo "$(AUR_SRC)/PKGBUILD is not for $(VERSION); run 'make aur-prepare' first."; exit 1; }; \
+	    cp $(AUR_SRC)/PKGBUILD "$$tmp/"; \
+	    (cd "$$tmp" && PKGDEST="$$tmp" PKGEXT=.pkg.tar.zst makepkg -s --noconfirm); \
+	    pkg=$$(ls "$$tmp"/*.pkg.tar.zst); \
+	  fi; \
+	  mkdir -p dist "$$tmp/out/$(BIN_NAME)"; \
+	  tar -xf "$$pkg" -C "$$tmp/out/$(BIN_NAME)" usr; \
+	  tar -czf "$$tmp/done.tar.gz" --owner=0 --group=0 --sort=name -C "$$tmp/out" $(BIN_NAME); \
+	  mv "$$tmp/done.tar.gz" $@
+	@echo "Created $@"
+
+# What is already there stays: replacing it would break the checksum of a
+# package people may be installing.
+bin-upload: ## Put the tarball on the GitHub release (asks first)
+	@command -v gh >/dev/null || { echo "Needs GitHub's gh: aura -S github-cli, then gh auth login"; exit 1; }
+	@gh auth status >/dev/null 2>&1 || { echo "Not signed in to GitHub; run 'gh auth login' first."; exit 1; }
+	@git ls-remote --exit-code --tags $(GITHUB_REMOTE) $(TAG) >/dev/null || \
+	  { echo "$(TAG) is not on $(GITHUB_REMOTE); run 'make tag tag-push' first."; exit 1; }
+	@if gh release view $(TAG) -R $(GITHUB_REPO) --json assets -q '.assets[].name' 2>/dev/null | \
+	    grep -qxF $(BIN_NAME).tar.gz; then \
+	  echo "$(BIN_NAME).tar.gz is already on the release."; exit 0; \
+	fi; \
+	$(MAKE) bin-tarball || exit 1; \
+	printf "Put $(BIN_NAME).tar.gz on the public GitHub release $(TAG)? [y/N] "; \
+	read ans; [ "$$ans" = "y" ] || { echo "Aborted."; exit 1; }; \
+	gh release view $(TAG) -R $(GITHUB_REPO) >/dev/null 2>&1 || \
+	  gh release create $(TAG) -R $(GITHUB_REPO) --verify-tag --title "PowerDeck $(VERSION)" \
+	    --notes "What changed: https://github.com/$(GITHUB_REPO)/blob/$(TAG)/CHANGELOG.md" || exit 1; \
+	gh release upload $(TAG) $(BIN_TARBALL) -R $(GITHUB_REPO)
+
+aur-bin-prepare: bin-upload ## Set version, checksum and .SRCINFO in the -bin AUR clone
+	@test -d $(AUR_BIN_DEST)/.git || \
+	  { echo "No AUR clone at $(AUR_BIN_DEST); run:"; \
+	    echo "  git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/$(PKG_NAME)-bin.git $(AUR_BIN_DEST)"; exit 1; }
+	sed -i -E 's/^pkgver=.*/pkgver=$(VERSION)/; s/^pkgrel=.*/pkgrel=$(BIN_PKGREL)/' $(AUR_BIN_SRC)/PKGBUILD
+	cp $(AUR_BIN_SRC)/PKGBUILD $(AUR_BIN_DEST)/PKGBUILD
+	cd $(AUR_BIN_DEST) && updpkgsums && makepkg --printsrcinfo > .SRCINFO
+	cp $(AUR_BIN_DEST)/PKGBUILD $(AUR_BIN_SRC)/PKGBUILD
+	@echo "$(PKG_NAME)-bin $(VERSION)-$(BIN_PKGREL) ready in $(AUR_BIN_DEST); checksum copied back to $(AUR_BIN_SRC)"
+
+aur-bin-test: aur-bin-prepare ## Build the -bin package in a scratch copy and lint it
+	@tmp=$$(mktemp -d) && cp $(AUR_BIN_DEST)/PKGBUILD $$tmp/ && \
+	  cd $$tmp && PKGDEST=$$tmp PKGEXT=.pkg.tar.zst makepkg -sf --noconfirm && namcap *.pkg.tar.zst; \
+	  status=$$?; rm -rf $$tmp; exit $$status
+
+aur-bin-publish: aur-bin-prepare ## Commit and push powerdeck-bin to the AUR (asks first)
+	cd $(AUR_BIN_DEST) && git add PKGBUILD .SRCINFO && git --no-pager diff --cached
+	@printf "Push $(PKG_NAME)-bin $(VERSION)-$(BIN_PKGREL) to the AUR? [y/N] "; \
+	  read ans; [ "$$ans" = "y" ] || { echo "Aborted."; exit 1; }
+	cd $(AUR_BIN_DEST) && git commit -m "Update to $(VERSION)-$(BIN_PKGREL)" && git push
 
 # ------------------------------------------------------------- flatpak -------
 # The manifest, $(FLATPAK_YAML), is
@@ -257,6 +330,7 @@ clean: ## Remove build products
 
 clean-aur: ## Remove makepkg leftovers from the AUR clone
 	-cd $(AUR_DEST) && rm -rf src pkg *.tar.gz *.pkg.tar.zst
+	-cd $(AUR_BIN_DEST) && rm -rf src pkg *.tar.gz *.pkg.tar.zst
 
 distclean: clean clean-aur ## clean, plus dist/
 	rm -rf dist $(FLATPAK_BUILD) .flatpak-builder

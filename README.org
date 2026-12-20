@@ -21,17 +21,25 @@
    The core works against a simulated deck: pictures on keys, animated WebP and
    GIF, brightness, key presses, dials and the touch strip. It has not yet been
    tried on a real one. Its USB reports are tested against what the Python
-   library sends. The daemon, macrosets and GTK interface come next.
+   library sends.
+
+   =powerdeck run= uses the pages you already have in streamdeck-ui or
+   streamdeck-linux-gui: icons (SVG included), labels, commands, brightness,
+   page switching, button states and dimming. It does not press keys or type
+   text yet, and says so when a button asks for it. It only reads the old
+   settings, and forgets button states when it stops.
+
+   A background service with DBus, macrosets and the GTK interface come next.
 
    Supported: Original, Original V2, MK.2, Mini, XL, Neo (keys only, not its
    info screen), + (keys, dials and touch events, not drawing on the strip) and
    Pedal. Not yet: Studio and + XL.
 
 ** Building
-   It needs GHC 9.2 or later, cabal, hidapi and libwebp. On Arch:
+   It needs GHC 9.2 or later, cabal, hidapi, libwebp, Pango and librsvg. On Arch:
 
    #+begin_src fish
-   aura -S hidapi libwebp
+   aura -S hidapi libwebp pango librsvg
    cabal build
    cabal test --test-show-details=direct
    #+end_src
@@ -47,17 +55,28 @@
    Only one program should drive a deck at a time, so quit streamdeck-ui first.
 
    #+begin_src fish
+   cabal run powerdeck -- pages                      # every page, as text
+   cabal run powerdeck -- pages --pictures ~/pages   # and as pictures
+   cabal run powerdeck -- run
    cabal run powerdeck -- list
    cabal run powerdeck -- play --brightness 60 0=spin.webp 1=icon.png
-   cabal run powerdeck -- inspect spin.webp    # needs no deck
+   cabal run powerdeck -- inspect spin.webp    # a file, without a deck
    #+end_src
+
+   While =run= is going, Enter shows the next page and a number shows that page,
+   so pages that no button leads to can be reached too.
 
 ** How the core fits together
    - =Model= :: each deck as plain data. A new deck is usually one record.
    - =Protocol= :: pure functions from intent to USB reports, and from reports
      to events.
    - =Image= :: decodes, scales and encodes. A still is a one-frame animation.
-     WebP uses libwebp directly, everything else JuicyPixels.
+     WebP uses libwebp directly, SVG and labels librsvg and Pango, everything
+     else JuicyPixels.
+   - =Layout= :: pages, buttons and their faces. A key press is a pure step to
+     the next view, plus effects to carry out.
+   - =Import= :: turns streamdeck-ui settings into a layout.
+   - =Daemon= :: keeps a layout alive on a deck.
    - =Transport= :: a record of functions, so a fake deck can replace the real
      one. The tests use it, and glomming and a virtual deck can too.
    - =HID= :: the real transport, over hidapi. =-f hidraw= picks the hidraw
@@ -124,4 +143,5 @@
 
 ** Credits
    The protocol was worked out from [[https://github.com/abcminiuser/python-elgato-streamdeck][python-elgato-streamdeck]] by Dean Camera.
-   =tools/golden.py= records what that library sends, for the tests to compare.
+   =tools/golden.py= records what that library sends, and =tools/settings.py=
+   writes settings with streamdeck-linux-gui's own code, for the tests to compare.

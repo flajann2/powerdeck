@@ -1,30 +1,45 @@
+{-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
 import Codec.Picture
 import Control.Concurrent
+import Control.Concurrent.Async (race_)
 import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
+import Data.Aeson (decodeStrict)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.Foldable (toList)
 import Data.IORef
+import Data.List qualified
 import Data.Map.Strict qualified as M
+import Data.Text (pack)
+import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
+import GHC.IO.Encoding (setLocaleEncoding, utf8)
+import System.Directory (removeFile)
 import System.Timeout (timeout)
 import Test.Hspec hiding (Spec)
 import Text.Printf (printf)
 
 import PowerDeck
+import PowerDeck.Command
+import PowerDeck.Daemon
 import PowerDeck.Deck
 import PowerDeck.Image
+import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
+import PowerDeck.Import
+import PowerDeck.Layout
 import PowerDeck.Model
 import PowerDeck.Protocol
 import PowerDeck.Transport
 
 main :: IO ()
 main = do
+  setLocaleEncoding utf8
+  commands <- lines <$> readFile (fixture "commands.txt")
   golden <- lines <$> readFile (fixture "protocol.txt")
   hspec $ do
     describe "reports match the Python library, byte for byte" $
@@ -35,10 +50,10 @@ main = do
 
     describe "input" $ do
       it "reports only what changed" $ do
-        let press ks = B.pack ([1, 0, 15, 0] ++ [if k `elem` ks then 1 else 0 | k <- [0 .. 14 :: Int]])
-            (a, e1) = step originalV2 (released originalV2) (press [2])
-            (b, e2) = step originalV2 a (press [2, 7])
-            (_, e3) = step originalV2 b (press [7])
+        let held ks = B.pack ([1, 0, 15, 0] ++ [if k `elem` ks then 1 else 0 | k <- [0 .. 14 :: Int]])
+            (a, e1) = step originalV2 (released originalV2) (held [2])
+            (b, e2) = step originalV2 a (held [2, 7])
+            (_, e3) = step originalV2 b (held [7])
         (e1, e2, e3) `shouldBe` ([KeyDown (Key 2)], [KeyDown (Key 7)], [KeyUp (Key 2)])
       it "un-mirrors the original's columns" $
         snd (step original (released original) (B.pack (1 : 1 : replicate 14 0))) `shouldBe` [KeyDown (Key 4)]
@@ -58,19 +73,19 @@ main = do
           same (orient spec from) to
       forM_ ["webp", "gif"] $ \kind ->
         it ("composites every frame of an animated " <> kind) $ do
-          a <- decode id <$> B.readFile (fixture ("moving." <> kind)) >>= (>>= either fail pure)
+          a <- decode 72 id <$> B.readFile (fixture ("moving." <> kind)) >>= (>>= either fail pure)
           map frameMillis (toList (frames a)) `shouldBe` [40, 80, 120, 200, 60]
           loops a `shouldBe` (if kind == "gif" then Forever else Times 3)
           forM_ (zip [0 :: Int ..] (toList (frames a))) $ \(i, f) -> do
             want <- readImage (fixture (printf "moving-%s-%d.png" kind i)) >>= either fail (pure . convertRGBA8)
             alphaSame (frameShown f) want
       it "treats a still WebP as one frame" $ do
-        a <- decode id <$> B.readFile (fixture "still.webp") >>= (>>= either fail pure)
+        a <- decode 72 id <$> B.readFile (fixture "still.webp") >>= (>>= either fail pure)
         fmap (\f -> pixelAt (frameShown f) 3 3) (toList (frames a)) `shouldBe` [PixelRGBA8 200 100 50 128]
       it "reports damage instead of crashing" $ do
         b <- B.readFile (fixture "moving.webp")
         forM_ [B.take n b | n <- [0, 12, 40, B.length b - 20]] $ \cut ->
-          (either (const True) (const False) <$> decode imageWidth cut) `shouldReturn` True
+          (either (const True) (const False) <$> decode 72 imageWidth cut) `shouldReturn` True
       it "keeps proportions and blends alpha over the background" $ do
         let wide = generateImage (\_ _ -> PixelRGBA8 200 100 0 128) 200 100
             out  = fitSquare (PixelRGB8 0 0 0) 72 wide
@@ -82,6 +97,102 @@ main = do
       it "writes JPEGs with a JFIF header" $
         map (B.take 4 . nativeBytes . frameShown) (toList (frames (solid xl (PixelRGB8 1 2 3))))
           `shouldBe` [B.pack [0xff, 0xd8, 0xff, 0xe0]]
+
+    describe "settings from streamdeck-ui" $ do
+      let v2 = readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts)
+          face l p k n = faces (pages l M.! p M.! Key k) M.! n
+      it "brings every page across, numbered as the old program does" $ do
+        l <- v2
+        (M.keys (pages l), firstPage l, brightnessLevel l, dimAfter l, dimTo l) `shouldBe` ([1, 2, 5], 1, 70, Just 1800, 10)
+      it "reads what buttons do and show" $ do
+        l <- v2
+        actions (face l 1 0 1) `shouldBe` [Run "fish -c \"translate\""]
+        actions (face l 1 1 1) `shouldBe` [GoTo 2]
+        actions (face l 2 7 1) `shouldBe` [PressKeys "ctrl+c", TypeText "hello"]
+        showing (pages l M.! 1 M.! Key 2) `shouldBe` 2
+        label (look (face l 2 7 1)) `shouldBe` Just (Label "Größe\n100 %" "" 14 (PixelRGB8 255 255 255) AtRight Top)
+        background (look (face l 1 2 1)) `shouldBe` PixelRGB8 0x80 0x20 0x20
+      it "reads the older format" $ do
+        Imported m <- readSettings (fixture "settings-v1.json") >>= either fail pure
+        let l = m M.! "OLD1"
+        (M.keys (pages l), firstPage l, dimAfter l) `shouldBe` ([1, 2], 2, Nothing)
+        actions (face l 1 3 1) `shouldBe` [Run "true"]
+      it "explains a file it cannot read" $ do
+        parseSettings "/" "{\"streamdeck_ui_version\": 3, \"state\": {}}" `shouldSatisfy` either (const True) (const False)
+        readSettings "/nowhere" >>= (`shouldSatisfy` either (const True) (const False))
+      it "finds icons under ~" $ do
+        Imported m <- either fail pure $ parseSettings "/home/me" "{\"streamdeck_ui_version\":1,\"state\":{\"A\":{\"buttons\":{\"0\":{\"0\":{\"icon\":\"~/x.png\"}}}}}}"
+        icon (look (face (m M.! "A") 1 0 1)) `shouldBe` Just "/home/me/x.png"
+
+    describe "commands split as Python's shlex does" $
+      forM_ commands $ \line -> do
+        let (c, want) = maybe (error line) id (decodeStrict (encodeUtf8 (pack line))) :: (String, Maybe [String])
+        it (show c) $ either (const Nothing) Just (splitCommand c) `shouldBe` want
+
+    describe "pressing keys" $ do
+      it "changes page and face, and remembers the face" $ do
+        l <- fst . (\v -> (v, ())) <$> (readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts))
+        let v0 = open l
+            (v1, _) = press (Key 2) v0
+            (v2', _) = press (Key 1) v1
+            (v3, e3) = press (Key 8) v2'
+            (v4, _) = press (Key 0) v3
+        showing (current v1 M.! Key 2) `shouldBe` 1
+        (page v2', page v3, e3) `shouldBe` (2, 2, [Missing (GoTo 9)])
+        (page v4, showing (current v4 M.! Key 2)) `shouldBe` (1, 1)
+        level (fst (press (Key 3) v0)) `shouldBe` 80
+      it "goes round all the pages" $ do
+        l <- readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts)
+        map page (take 4 (iterate nextPage (open l))) `shouldBe` [1, 2, 5, 1]
+
+    describe "serving a layout" $ do
+      let say t = plain { label = Just (Label t "" 14 (PixelRGB8 255 255 255) Centred Middle) }
+          button t as = Button 1 (M.singleton 1 (Face (say t) as))
+          two dim = Layout (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
+                                       , (2, M.fromList [(Key 3, button "back" [GoTo 1])]) ]) 1 80 dim 10
+          down k = Just (B.pack ([1, 0, 15, 0] ++ [if i == k then 1 else 0 | i <- [0 .. 14 :: Int]]))
+          up = down (-1)
+          keysSent = fmap (map (fromIntegral . fst) . images)
+          brights bs = [B.index b 2 | b <- reverse bs, B.take 2 b == B.pack [3, 8]]
+          with l act = do
+            (t, sent, input) <- fake 0
+            notes <- newIORef []
+            orders <- newTQueueIO
+            _ <- timeout 1500000 (runDeck originalV2 t (\d -> race_ (serve (\n -> atomicModifyIORef'_ notes (n :)) (readTQueue orders) 1 l d) (act sent input orders)))
+            (,) <$> readIORef sent <*> (reverse <$> readIORef notes)
+          forget sent = threadDelay 250000 >> writeIORef sent []
+      it "draws the page it is sent to, and only what changed" $ do
+        (_, notes) <- with (two Nothing) $ \sent input _ -> do
+          forget sent
+          putMVar input (down 0) >> putMVar input up >> threadDelay 250000
+          ks <- keysSent (readIORef sent)
+          Data.List.sort (Data.List.nub ks) `shouldBe` [0, 1, 3 :: Int]
+        notes `shouldBe` [NowShowing 1, NowShowing 2]
+      it "takes orders, and reports dead ends" $ do
+        (_, notes) <- with (two Nothing) $ \_ input orders -> do
+          atomically (writeTQueue orders ShowNext) >> threadDelay 100000
+          atomically (writeTQueue orders (ShowPage 1)) >> threadDelay 100000
+          putMVar input (down 1) >> threadDelay 100000
+        notes `shouldBe` [NowShowing 1, NowShowing 2, NowShowing 1, NoSuch (GoTo 7)]
+      it "dims when idle, and the press that wakes it does nothing else" $ do
+        (sent, notes) <- with (two (Just 1)) $ \_ input _ -> do
+          threadDelay 1150000 >> putMVar input (down 0) >> threadDelay 100000
+        brights sent `shouldBe` [80, 8, 80]
+        notes `shouldBe` [NowShowing 1]
+      it "runs commands, and says when it cannot" $ do
+        let file = "dist-newstyle/ran me"
+        _ <- try (removeFile file) :: IO (Either IOException ())
+        (_, notes) <- with (two Nothing) { pages = M.singleton 1 (M.fromList
+            [ (Key 0, button "a" [Run (pack ("sh -c 'echo \"$1\" > \"dist-newstyle/ran me\"' x 'it works'"))])
+            , (Key 1, button "b" [Run "no-such-program"]) ]) } $ \_ input _ -> do
+          putMVar input (down 0) >> putMVar input (down 1) >> threadDelay 300000
+        readFile file `shouldReturn` "it works\n"
+        [c | CommandFailed c _ <- notes] `shouldBe` ["no-such-program"]
+      it "shows a label when the picture is missing" $ do
+        let lost = (two Nothing) { pages = M.singleton 1 (M.singleton (Key 2) (Button 1 (M.singleton 1 (Face (say "x") { icon = Just "/nowhere.png" } [])))) }
+        (sent, notes) <- with lost $ \_ _ _ -> threadDelay 300000
+        length [() | BadPicture _ <- notes] `shouldBe` 1
+        map fst (images sent) `shouldContain` [2]
 
     describe "a running deck" $ do
       it "plays to time and stops on the last frame" $ do
@@ -132,6 +243,9 @@ tidied r = case words r of
   ["f", "33", bytes] -> unwords ["f", "32", bytes]
   _ -> r
 
+atomicModifyIORef'_ :: IORef a -> (a -> a) -> IO ()
+atomicModifyIORef'_ r f = atomicModifyIORef' r (\a -> (f a, ()))
+
 fixture :: FilePath -> FilePath
 fixture = ("test/fixtures/" <>)
 
@@ -166,8 +280,8 @@ fake micros = do
   sent  <- newIORef []
   input <- newEmptyMVar
   pure ( Transport
-    { writeOutput  = \b -> threadDelay micros >> modifyIORef' sent (b :)
-    , writeFeature = const (pure ())
+    { writeOutput  = \b -> threadDelay micros >> atomicModifyIORef'_ sent (b :)
+    , writeFeature = \b -> atomicModifyIORef'_ sent (b :)
     , readFeature  = \_ n -> pure (B.replicate n 0)
     , readInput    = timeout 20000 (takeMVar input) >>= \case
         Just Nothing  -> throwIO (Disconnected "read")

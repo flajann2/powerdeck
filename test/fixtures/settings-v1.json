@@ -1,0 +1,18 @@
+{
+ "streamdeck_ui_version": 1,
+ "state": {
+  "OLD1": {
+   "buttons": {
+    "0": {
+     "3": {
+      "text": "Hi",
+      "command": "true"
+     }
+    },
+    "1": {}
+   },
+   "brightness": 50,
+   "page": 1
+  }
+ }
+}

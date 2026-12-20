@@ -9,7 +9,7 @@
 -- touches GTK.
 module Main (main) where
 
-import Codec.Picture (Image, PixelRGB8 (..), generateImage)
+import Codec.Picture (Image, PixelRGB8 (..))
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
@@ -36,6 +36,7 @@ import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, si
 import Gtk
 import Icon
 import PowerDeck.Daemon
+import PowerDeck.Gallery
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
 import PowerDeck.Layout
@@ -217,7 +218,7 @@ build Works { station, news, leaving, tell } app = do
   filling  <- newIORef False
   history  <- newIORef []
   lastEdit <- newIORef Nothing
-  drawing  <- newTVarIO M.empty
+  drawing  <- newIORef =<< screenGallery originalV2
   reels    <- newIORef M.empty
   before   <- newIORef Nothing
 
@@ -466,20 +467,15 @@ build Works { station, news, leaving, tell } app = do
   let picturesOf v = S.fromList (plain : [look f | p <- M.elems (pages (layout v)), b <- M.elems p, f <- M.elems (faces b)])
 
       -- Draws off the main thread; the textures are made here once it is done.
-      reelFor spec l = M.lookup l <$> readIORef reels >>= \case
+      reelFor l = M.lookup l <$> readIORef reels >>= \case
         Just r -> pure (Just r)
-        Nothing -> M.lookup l <$> readTVarIO drawing >>= \case
-          Nothing -> do
-            a <- async (develop spec l)
-            Nothing <$ atomically (modifyTVar' drawing (M.insert l a))
-          Just a -> poll a >>= \case
-            Just (Right (why, film)) -> do
-              let fs = toList (frames film)
-              ts <- mapM (texture . frameShown) fs
-              let r = Reel (sum (map frameMillis fs)) (zip (drop 1 (scanl (+) 0 (map frameMillis fs))) ts) why
-              atomically (modifyTVar' drawing (M.delete l))
-              Just r <$ modifyIORef' reels (M.insert l r)
-            _ -> pure Nothing
+        Nothing -> readIORef drawing >>= (`art` l) >>= ready >>= \case
+          Nothing -> pure Nothing
+          Just (why, film) -> do
+            let fs = toList (frames film)
+            ts <- mapM (texture . frameShown) fs
+            let r = Reel (sum (map frameMillis fs)) (zip (drop 1 (scanl (+) 0 (map frameMillis fs))) ts) why
+            Just r <$ modifyIORef' reels (M.insert l r)
 
       celAt ms r = case cels r of
         [(_, t)] -> t
@@ -511,7 +507,7 @@ build Works { station, news, leaving, tell } app = do
             l = layout v
             face = faceAt (keyNow s) v
         when (differs specNow || differs deckNow) $ do
-          forM_ old $ \o -> when (specNow o /= specNow s) $ forgetReels (const False)
+          startAfresh (specNow s)
           layKeys (specNow s)
         when (differs live || differs specNow) $ setLabel status $
           if live s then T.pack (specName (specNow s)) else "No deck connected"
@@ -553,9 +549,9 @@ build Works { station, news, leaving, tell } app = do
             let f = faceAt (cellKey c) v
             setClass (cellButton c) "unused" (f == emptyFace)
             tooltip (cellButton c) (describe (cellKey c) f))
-          known <- readIORef reels
           let wanted = picturesOf v
-          unless (M.keysSet known `S.isSubsetOf` wanted) $ forgetReels (`S.member` wanted)
+          readIORef drawing >>= \g -> void (keepOnly g wanted)
+          forgetReels (`S.member` wanted)
 
         when (differs faceNumbers || differs keyNow || differs faceShown) $ do
           let ns = faceNumbers s
@@ -596,6 +592,11 @@ build Works { station, news, leaving, tell } app = do
           sensitive clear (face /= emptyFace)
           sensitive tryIt (not (null (actions face)))
 
+      startAfresh spec = do
+        readIORef drawing >>= \g -> void (keepOnly g S.empty)
+        writeIORef drawing =<< screenGallery spec
+        forgetReels (const False)
+
       forgetReels keep' = do
         (stay, go) <- M.partitionWithKey (\l _ -> keep' l) <$> readIORef reels
         forM_ go (mapM_ (unref . snd) . cels)
@@ -614,7 +615,7 @@ build Works { station, news, leaving, tell } app = do
           ms <- floor . (* 1000) <$> getMonotonicTime
           readIORef cells >>= mapM_ (\c -> do
             let f = faceAt (cellKey c) (viewNow s)
-            reel <- if f == emptyFace then pure Nothing else reelFor (specNow s) (look f)
+            reel <- if f == emptyFace then pure Nothing else reelFor (look f)
             let next = maybe nullPtr (celAt ms) reel
             now <- readIORef (cellShows c)
             -- Until a new look is ready the old one stays, so nothing flickers.
@@ -633,7 +634,7 @@ build Works { station, news, leaving, tell } app = do
 
   -- Closed, the window costs nothing: no timer, and no pictures kept.
   hidesOnClose window $ do
-    forgetReels (const False)
+    scene >>= startAfresh . specNow
     readIORef cells >>= mapM_ (\c -> writeIORef (cellShows c) nullPtr)
     seen <- trayShown
     unless seen $ notify app "PowerDeck is still running"
@@ -690,11 +691,6 @@ middle :: Int -> Text -> Text
 middle n t | T.length t <= n = t
            | otherwise = T.take (n `div` 2) t <> "…" <> T.takeEnd (n `div` 2 - 1) t
 
--- | Draws a look for the screen, or its label on red if its picture fails.
-develop :: Spec -> Look -> IO (Maybe String, Animation (Image PixelRGB8))
-develop spec l = drawLookAt fineness side l >>= \case
-  Right film -> pure (Nothing, film)
-  Left why   -> drawLookAt fineness side (withoutPicture l) >>= \case
-    Right film -> pure (Just why, film)
-    Left _     -> pure (Just why, still (generateImage (\_ _ -> PixelRGB8 120 20 20) side side))
-  where side = fromMaybe 72 (keyPixels spec)
+-- | Pictures for the screen, with what was wrong with them.
+screenGallery :: Spec -> IO (Gallery (Maybe String, Animation (Image PixelRGB8)))
+screenGallery spec = newGallery fineness (fromMaybe 72 (keyPixels spec)) (curry pure)

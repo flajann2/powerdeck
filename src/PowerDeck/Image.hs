@@ -15,10 +15,12 @@ module PowerDeck.Image
   , keyArt
   , drawLook
   , drawLookAt
+  , letter
   , solid
     -- * The stages
   , decode
   , toNative
+  , traverseFrames
   , orient
   ) where
 
@@ -88,14 +90,20 @@ drawLook = drawLookAt 1
 drawLookAt :: Int -> Int -> Look -> IO (Either String (Animation (Image PixelRGB8)))
 drawLookAt scale deckSide l = do
   let side = scale * deckSide
-  written <- traverse (drawLabel scale side) (label l)
-  let finish = maybe id over written
-  case icon l of
-    Nothing   -> pure (Right (still (finish (generateImage (\_ _ -> background l) side side))))
+  bare <- case icon l of
+    Nothing   -> pure (Right (still (generateImage (\_ _ -> background l) side side)))
     Just path -> try (B.readFile path) >>= \case
       Left e  -> pure (Left (unreadable path e))
-      Right b -> first ((path <> ": ") <>)
-                   <$> decode side (finish . fitSquare (background l) side) b
+      Right b -> first ((path <> ": ") <>) <$> decode side (fitSquare (background l) side) b
+  traverse (letter scale deckSide l) bare
+
+-- | Puts the label of a look on a picture drawn without it.
+letter :: Int -> Int -> Look -> Animation (Image PixelRGB8) -> IO (Animation (Image PixelRGB8))
+letter scale deckSide l film = case label l of
+  Nothing -> pure film
+  Just t  -> do
+    written <- drawLabel scale (scale * deckSide) t
+    traverseFrames (evaluate . over written) film
 
 unreadable :: FilePath -> IOException -> String
 unreadable path e

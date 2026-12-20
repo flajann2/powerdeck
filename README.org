@@ -1,4 +1,11 @@
+#+TITLE: PowerDeck
+#+OPTIONS: toc:nil num:nil
+
 * PowerDeck
+[[https://github.com/flajann2/powerdeck/actions/workflows/build.yml][https://github.com/flajann2/powerdeck/actions/workflows/build.yml/badge.svg]]
+[[https://github.com/flajann2/powerdeck/blob/master/LICENSE][https://img.shields.io/badge/license-MIT-blue.svg]]
+
+[[file:docs/images/window.png]]
 
 ** Created By
    Fred Mitchell
@@ -17,90 +24,115 @@
    of the functionality available for it under Windows,
    at least, and beyond.
 
-** Status
-   PowerDeck runs on a real deck, an Original V2. The window, =powerdeck-ui=,
-   shows your pages, lets you change them, and drives the deck while it is open.
-   It starts with the pages you already have in streamdeck-ui or
-   streamdeck-linux-gui: icons, labels, commands, brightness, page switching,
-   button states and dimming.
+** Features
+*** On the deck
+   + *Animated keys*: WebP and GIF play on the keys, on several at once.
+     If USB cannot keep up, frames are dropped rather than the timing.
+   + *Pictures of most kinds*: SVG, PNG, JPEG, WebP, GIF, BMP, TIFF and TGA, scaled
+     to fit, with any background colour.
+   + *Labels* in any installed font, size and colour, in fifteen positions, with an
+     outline that keeps them readable over a picture.
+   + *Pages*, as many as you like, each with a name, and keys that lead to them.
+   + *States*: a key can have several, each with its own look and actions, such as a
+     microphone switch that turns red. "Switch to" says which comes next.
+   + *Commands*: a key runs any program, and leaves it running on its own. For shell
+     things such as pipes, use =sh -c '…'= or =fish -c "…"=.
+   + *Brightness* from a key or the window, and dimming when you are away.
+*** In the window
+   + Shows the deck as it is, animations included. Turn a page on either and the
+     other follows. Changes appear on the deck as you type.
+   + Drag a key onto another to swap them. Drop a picture file on a key.
+   + Undo, for everything.
+   + "Try It" does what a key does, without a deck.
+*** Behind it
+   + *Runs in the background*: close the window and the deck carries on. An icon in
+     the status bar brings it back, lit while a deck is connected. It works in any
+     bar with a StatusNotifierItem tray: Waybar, KDE, Xfce and most others.
+   + *Unplug and replug* the deck whenever you like.
+   + *Takes over from streamdeck-ui*: your pages come across, and changes are kept in
+     step both ways, so you can go back. See below.
+   + *Settings you can read*: one JSON file, saved as you go.
+   + =powerdeck=, for the terminal: =run=, =pages=, =play=, =list=, =doctor= and =inspect=.
 
-   Changes are saved in =~/.config/powerdeck/settings.json=, and in the old
-   program's =~/.streamdeck_ui.json= too if you have one, so you can go back and
-   forth between the two. In that file only what you changed is changed. It was
-   kept as it was before PowerDeck first wrote to it, with =.before-powerdeck= on
-   the end. What the old program changes is taken over when PowerDeck next
-   starts. Use one at a time: if both change it at once, PowerDeck's version wins
-   and the other is kept with =.conflict= on the end.
+*** Not yet
+   + Pressing keys and typing text. Imported buttons keep these, and say so.
+   + Animated PNG, which shows as a still.
+   + The rest of the plan, under Architecture below.
 
-   The old program has no page names, so those are in PowerDeck's file only.
+** Decks
+   | Deck                  | Keys | Also                         | Tried on a real one |
+   |-----------------------+------+------------------------------+---------------------|
+   | Original V2           |   15 |                              | yes                 |
+   | Original, MK.2        |   15 |                              |                     |
+   | Mini                  |    6 |                              |                     |
+   | XL                    |   32 |                              |                     |
+   | Neo                   |    8 | not its info screen          |                     |
+   | +                     |    8 | no actions for dials yet     |                     |
+   | Pedal                 |    3 |                              |                     |
 
-   Closing the window leaves PowerDeck running, with an icon in the status bar
-   to bring it back: lit while a deck is connected, grey when not. Starting
-   PowerDeck again does the same. To stop it, use Quit in the icon's menu or in
-   the window's Deck menu.
+   What is sent to each is tested against what the Python library sends. Studio and
+   + XL are not supported yet.
 
-   Still to come: pressing keys and typing text, which imported buttons keep but
-   cannot do yet; macrosets; DBus for other programs to use.
-
-   Supported: Original, Original V2, MK.2, Mini, XL, Neo (keys only, not its
-   info screen), + (keys, dials and touch events, not drawing on the strip) and
-   Pedal. Not yet: Studio and + XL.
-
-** Building
-   It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp,
-   Pango and librsvg. On Arch:
+** Installing
+   It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and
+   librsvg. On Arch, =make deps= gets all but GHC.
 
    #+begin_src fish
-   aura -S gtk4 hidapi libwebp pango librsvg
-   cabal build
-   cabal test --test-show-details=direct
+   git clone https://github.com/flajann2/powerdeck
+   cd powerdeck
+   make install        # again after each update; make uninstall undoes it
    #+end_src
 
-   If streamdeck-ui already works for you, your udev rule should be fine. If not:
+   This puts PowerDeck in =~/.local/bin= and in your launcher, and has systemd start
+   it in the background when you log in. If your session does not tell systemd when
+   it starts, it says so, and what to do instead.
+
+   If the deck cannot be opened, it may need this rule. If streamdeck-ui works for
+   you, you have one already.
 
    #+begin_src fish
-   sudo cp udev/70-powerdeck.rules /etc/udev/rules.d/
+   sudo cp packaging/70-powerdeck.rules /etc/udev/rules.d/
    sudo udevadm control --reload-rules; and sudo udevadm trigger
    #+end_src
 
-** Installing
+   Only one program can use a deck at a time, so quit streamdeck-ui first, and stop
+   it from starting by itself.
+
+** Using it
    #+begin_src fish
-   ./install.sh            # again after each update
-   ./install.sh --remove
+   make run                      # the window
+   make background               # only the icon
+   make pages                    # every page, as text
+   make pages ARGS="--pictures ~/pages"
+   make doctor                   # when the deck does not respond
    #+end_src
 
-   This puts PowerDeck in =~/.local/bin= and in your launcher, and has systemd
-   start it in the background when you log in.
+   =make help= lists the rest. In the terminal alone, =powerdeck run= puts your pages
+   on the deck: Enter shows the next one, and a number shows that page.
 
-** Trying it
-   Only one program should drive a deck at a time, so quit streamdeck-ui first.
+   To stop PowerDeck, use Quit in the icon's menu or in the window's Deck menu.
 
-   #+begin_src fish
-   cabal run powerdeck-ui                            # the window
-   cabal run powerdeck -- pages                      # every page, as text
-   cabal run powerdeck -- pages --pictures ~/pages   # and as pictures
-   cabal run powerdeck -- run
-   cabal run powerdeck -- list
-   cabal run powerdeck -- doctor   # if the deck does not respond
-   cabal run powerdeck -- play --brightness 60 0=spin.webp 1=icon.png
-   cabal run powerdeck -- inspect spin.webp    # a file, without a deck
-   #+end_src
+   If =doctor= says the deck refuses messages, unplug it and plug it back in. Decks
+   get stuck like that when a program using them is killed outright.
 
-   If =doctor= says the deck refuses messages, unplug it and plug it back in.
-   Decks get stuck like that when a program using them is killed outright.
+** Coming from streamdeck-ui
+   PowerDeck starts with the pages in =~/.streamdeck_ui.json=, from streamdeck-ui or
+   streamdeck-linux-gui. Its own settings are in =~/.config/powerdeck/settings.json=,
+   but changes are worked into the old file too, so you can go back and forth.
 
-   If =doctor= says the deck refuses messages, unplug it and plug it back in.
-   Decks get stuck like that when a program using them is killed outright.
+   + Only what you changed is changed there, and the file as it was is kept, with
+     =.before-powerdeck= on the end.
+   + What the old program changes is taken over when PowerDeck next starts.
+   + Use one at a time. If both change the file at once, PowerDeck's version wins and
+     the other is kept with =.conflict= on the end.
+   + The old program has no page names, so those are in PowerDeck's file only.
 
-   To have the window in your launcher:
-
-   #+begin_src fish
-   cabal install exe:powerdeck-ui exe:powerdeck --overwrite-policy=always
-   cp data/de.atomlogik.PowerDeck.desktop ~/.local/share/applications/
-   #+end_src
-
-   While =run= is going, Enter shows the next page and a number shows that page,
-   so pages that no button leads to can be reached too.
+** Packages
+   + *AUR*: the PKGBUILD is in =packaging/aur/powerdeck=. =make release= tags a version
+     and publishes it, and asks before each.
+   + *Hackage*: =make upload-candidate= puts up a version to look over, =make publish=
+     makes it permanent, and =make docs-publish= adds the documentation.
+   + *Flathub*: see =packaging/flatpak/README.org=.
 
 ** How the core fits together
    - =Model= :: each deck as plain data. A new deck is usually one record.
@@ -109,6 +141,8 @@
    - =Image= :: decodes, scales and encodes. A still is a one-frame animation.
      WebP uses libwebp directly, SVG and labels librsvg and Pango, everything
      else JuicyPixels.
+   - =Gallery= :: draws buttons in the background and keeps them. Pictures are read
+     once, and only lettered again when a label changes.
    - =Layout= :: pages, buttons and their faces. A key press is a pure step to
      the next view, plus effects to carry out.
    - =Import= :: turns streamdeck-ui settings into a layout.
@@ -190,3 +224,5 @@
    The protocol was worked out from [[https://github.com/abcminiuser/python-elgato-streamdeck][python-elgato-streamdeck]] by Dean Camera.
    =tools/golden.py= records what that library sends, and =tools/settings.py=
    writes settings with streamdeck-linux-gui's own code, for the tests to compare.
+
+   Much of the code was written with Claude, Anthropic's AI.

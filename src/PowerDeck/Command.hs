@@ -1,10 +1,11 @@
 -- | Running the command on a button.
-module PowerDeck.Command (splitCommand, launch) where
+module PowerDeck.Command (splitCommand, forHost, launch) where
 
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad (void)
 import Data.Char (isSpace)
+import System.Directory (doesFileExist)
 import System.IO (IOMode (ReadMode), openFile)
 import System.Process
 
@@ -32,17 +33,24 @@ splitCommand = start
       '\\' : c : s | c `elem` "\"\\" -> double (c : acc) s
       c : s -> double (c : acc) s
 
+-- | From inside a Flatpak, the programs people mean are outside of it.
+forHost :: Bool -> [String] -> [String]
+forHost sandboxed ws = if sandboxed then "flatpak-spawn" : "--host" : ws else ws
+
 -- | Starts a program and leaves it running on its own. 'Left' says why it
 -- could not start.
 launch :: String -> IO (Either String ())
 launch command = case splitCommand command of
   Left why -> pure (Left why)
   Right [] -> pure (Right ())
-  Right (program : arguments) -> try start >>= \case
-    Left e   -> pure (Left (show (e :: IOException)))
-    Right () -> pure (Right ())
+  Right ws -> do
+    sandboxed <- doesFileExist "/.flatpak-info"
+    try (start (forHost sandboxed ws)) >>= \case
+      Left e   -> pure (Left (show (e :: IOException)))
+      Right () -> pure (Right ())
     where
-      start = do
+      start [] = pure ()
+      start (program : arguments) = do
         nothing <- openFile "/dev/null" ReadMode
         (_, _, _, process) <- createProcess (proc program arguments)
           { std_in = UseHandle nothing, new_session = True, close_fds = True }

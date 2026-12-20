@@ -1,0 +1,203 @@
+# PowerDeck
+
+[![](https://github.com/flajann2/powerdeck/actions/workflows/build.yml/badge.svg)](https://github.com/flajann2/powerdeck/actions/workflows/build.yml) [![](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/flajann2/powerdeck/blob/master/LICENSE)
+
+![](/docs/images/window.png)
+
+## Created By
+
+Fred Mitchell
+
+## Introduction
+
+PowerDeck is a driver and application for Elgato's Stream Deck for Linux, written in Haskell.
+
+Streamdeck is a capable device, yet Elgato simply does not support Linux, as of the time of this writing. There is a Python version of the same available, but limited in its capabilities.
+
+I wish to strike out in a new direction for supporting Streamdeck, to be more on a par with some of the functionality available for it under Windows, at least, and beyond.
+
+## Features
+
+### On the deck
+
+- **Animated keys**: WebP and GIF play on the keys, on several at once. If USB cannot keep up, frames are dropped rather than the timing.
+- **Pictures of most kinds**: SVG, PNG, JPEG, WebP, GIF, BMP, TIFF and TGA, scaled to fit, with any background colour.
+- **Labels** in any installed font, size and colour, in fifteen positions, with an outline that keeps them readable over a picture.
+- **Pages**, as many as you like, each with a name, and keys that lead to them.
+- **States**: a key can have several, each with its own look and actions, such as a microphone switch that turns red. "Switch to" says which comes next.
+- **Commands**: a key runs any program, and leaves it running on its own. For shell things such as pipes, use `sh -c '…'` or `fish -c "…"`.
+- **Brightness** from a key or the window, and dimming when you are away.
+
+### In the window
+
+- Shows the deck as it is, animations included. Turn a page on either and the other follows. Changes appear on the deck as you type.
+- Drag a key onto another to swap them. Drop a picture file on a key.
+- Undo, for everything.
+- "Try It" does what a key does, without a deck.
+
+### Behind it
+
+- **Runs in the background**: close the window and the deck carries on. An icon in the status bar brings it back, lit while a deck is connected. It works in any bar with a StatusNotifierItem tray: Waybar, KDE, Xfce and most others.
+- **Unplug and replug** the deck whenever you like.
+- **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
+- **Settings you can read**: one JSON file, saved as you go.
+- `powerdeck`, for the terminal: `run`, `pages`, `play`, `list`, `doctor` and `inspect`.
+
+### Not yet
+
+- Pressing keys and typing text. Imported buttons keep these, and say so.
+- Animated PNG, which shows as a still.
+- The rest of the plan, under Architecture below.
+
+## Decks
+
+| Deck           | Keys | Also                     | Tried on a real one |
+|----------------|------|--------------------------|---------------------|
+| Original V2    | 15   |                          | yes                 |
+| Original, MK.2 | 15   |                          |                     |
+| Mini           | 6    |                          |                     |
+| XL             | 32   |                          |                     |
+| Neo            | 8    | not its info screen      |                     |
+| \+             | 8    | no actions for dials yet |                     |
+| Pedal          | 3    |                          |                     |
+
+What is sent to each is tested against what the Python library sends. Studio and
+
+- XL are not supported yet.
+
+## Installing
+
+It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC.
+
+``` fish
+git clone https://github.com/flajann2/powerdeck
+cd powerdeck
+make install        # again after each update; make uninstall undoes it
+```
+
+This puts PowerDeck in `~/.local/bin` and in your launcher, and has systemd start it in the background when you log in. If your session does not tell systemd when it starts, it says so, and what to do instead.
+
+If the deck cannot be opened, it may need this rule. If streamdeck-ui works for you, you have one already.
+
+``` fish
+sudo cp packaging/70-powerdeck.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules; and sudo udevadm trigger
+```
+
+Only one program can use a deck at a time, so quit streamdeck-ui first, and stop it from starting by itself.
+
+## Using it
+
+``` fish
+make run                      # the window
+make background               # only the icon
+make pages                    # every page, as text
+make pages ARGS="--pictures ~/pages"
+make doctor                   # when the deck does not respond
+```
+
+`make help` lists the rest. In the terminal alone, `powerdeck run` puts your pages on the deck: Enter shows the next one, and a number shows that page.
+
+To stop PowerDeck, use Quit in the icon's menu or in the window's Deck menu.
+
+If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks get stuck like that when a program using them is killed outright.
+
+## Coming from streamdeck-ui
+
+PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui or streamdeck-linux-gui. Its own settings are in `~/.config/powerdeck/settings.json`, but changes are worked into the old file too, so you can go back and forth.
+
+- Only what you changed is changed there, and the file as it was is kept, with `.before-powerdeck` on the end.
+- What the old program changes is taken over when PowerDeck next starts.
+- Use one at a time. If both change the file at once, PowerDeck's version wins and the other is kept with `.conflict` on the end.
+- The old program has no page names, so those are in PowerDeck's file only.
+
+## Packages
+
+- **AUR**: the PKGBUILD is in `packaging/aur/powerdeck`. `make release` tags a version and publishes it, and asks before each.
+- **Hackage**: `make upload-candidate` puts up a version to look over, `make publish` makes it permanent, and `make docs-publish` adds the documentation.
+- **Flathub**: see `packaging/flatpak/README.org`.
+
+## How the core fits together
+
+`Model`  
+each deck as plain data. A new deck is usually one record.
+
+`Protocol`  
+pure functions from intent to USB reports, and from reports to events.
+
+`Image`  
+decodes, scales and encodes. A still is a one-frame animation. WebP uses libwebp directly, SVG and labels librsvg and Pango, everything else JuicyPixels.
+
+`Gallery`  
+draws buttons in the background and keeps them. Pictures are read once, and only lettered again when a label changes.
+
+`Layout`  
+pages, buttons and their faces. A key press is a pure step to the next view, plus effects to carry out.
+
+`Import`  
+turns streamdeck-ui settings into a layout.
+
+`Daemon`  
+makes a deck follow a shared view of its layout.
+
+`Station`  
+opens decks as they come, each with its own view.
+
+`Settings`  
+PowerDeck's own file, readable JSON.
+
+`Mirror`  
+keeps the old program's settings in step, both ways.
+
+`ui/Main.hs`  
+the window. It follows the same view as the deck, so either can change it and both show it.
+
+`ui/tray.c`  
+the icon in the status bar, a StatusNotifierItem.
+
+`ui/Gtk.hs`  
+the little of GTK 4 that takes, called through its C interface. Generated bindings depend on the compiler and on the GTK they were generated from. This builds in seconds with any of either.
+
+`Transport`  
+a record of functions, so a fake deck can replace the real one. The tests use it, and glomming and a virtual deck can too.
+
+`HID`  
+the real transport, over hidapi. `-f hidraw` picks the hidraw backend instead of libusb.
+
+`Deck`  
+one reader, one writer and a player per animated key. Each key holds only its newest frame, so when USB is slow, frames are dropped and the animation stays on time.
+
+## Architecture
+
+We shall have macrosets, both default and application-specfic, which will allow users to publish and share their macros with each other. We will tie nothing to the specific serial number of the streamdeck, aside from macroset-streamdeck binding during the initial startup.
+
+For streamdeck of various sizes, some intelligent way of mapping a macroset from a bigger streamdeck to the smaller one.
+
+The following button macros and configuration entails:
+
+- Image
+- Caption
+- CLI Commands
+- DBus commands
+- Keystrokes
+- ??? page switch (do we want to do it this way? NO)
+- Brightness
+- Raw Text (similar to keystrokes, but typable text)
+- Application-specific macro functions (like sending a URL to a browser). This can simply be using the raw text as an injection to a %seuence in the command!
+
+### <span class="todo TODO">TODO</span> Features \[0/8\]
+
+- [ ] Global and per-application macrosets
+- [ ] Per login session handling, entailing a daemon and session clients
+- [ ] Root-level command capability for properly-enabled login sessions (Gefahr!!!)
+- [ ] Glomming – Ability to selectively gang streamdecks together, creating an even bigger virtual streamdeck. Or use them inpedently. One usecase for a virtual glomming is to use a bigger streamdeck for the functionality, and the smaller one for navigation. But that will be in the hands of the user. How we present this visually is an open question. I say we limit the glomming to just 2 or 3 streamdecks. But maybe a power user may want to glom 5 or more? So why limit?
+- [ ] Application presets – drag and droppable into macroset from application specific presets. While we don't want to get into doing this specifically for every Linux application and game out there, we enable the community to do this.
+- [ ] Chain reactions – tying multiple keys to a single key? Yes.
+- [ ] Multistate icons
+- [ ] Plugin architecture? Streamdeck Windows has <https://developer.elgato.com/documentation/stream-deck/sdk/plugin-architecture/> which uses websockets for communication. We can also have a plugin architecture that is similar, but do we use Websockets? Or DBus? DBus, bitches!!! We can follow a similar registration architecture. Do we want to use JSON for that? Maybe.
+
+## Credits
+
+The protocol was worked out from [python-elgato-streamdeck](https://github.com/abcminiuser/python-elgato-streamdeck) by Dean Camera. `tools/golden.py` records what that library sends, and `tools/settings.py` writes settings with streamdeck-linux-gui's own code, for the tests to compare.
+
+Much of the code was written with Claude, Anthropic's AI.

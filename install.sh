@@ -25,9 +25,9 @@ for exe in powerdeck powerdeck-ui; do
   cp "$(cabal list-bin "exe:$exe")" "$bin/.$exe.new"
   mv -f "$bin/.$exe.new" "$bin/$exe"
 done
-sed "s|^Exec=.*|Exec=$bin/powerdeck-ui|" "data/$app.desktop" > "$share/applications/$app.desktop"
-cp "data/$app.svg" "$share/icons/hicolor/scalable/apps/"
-cp data/powerdeck.service "$units/"
+sed "s|^Exec=.*|Exec=$bin/powerdeck-ui|" "packaging/$app.desktop" > "$share/applications/$app.desktop"
+cp "packaging/$app.svg" "$share/icons/hicolor/scalable/apps/"
+cp packaging/powerdeck.service "$units/"
 
 systemctl --user daemon-reload
 systemctl --user enable powerdeck.service

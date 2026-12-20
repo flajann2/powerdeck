@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.atomlogik.PowerDeck</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>PowerDeck</name>
+  <summary>Set up and run a Stream Deck</summary>
+  <developer id="de.atomlogik">
+    <name>Fred Mitchell</name>
+  </developer>
+  <description>
+    <p>
+      PowerDeck puts pages of buttons on an Elgato Stream Deck. Click a key in
+      the window to give it a picture, a label and something to do, and it
+      changes on the deck as you type.
+    </p>
+    <ul>
+      <li>Animated WebP and GIF pictures on the keys, and SVG, PNG and JPEG</li>
+      <li>Buttons that run commands, change page or set the brightness</li>
+      <li>Buttons with several states, such as a microphone switch</li>
+      <li>Drag keys to swap them, and undo anything</li>
+      <li>Carries on in the background, with an icon in the status bar</li>
+      <li>Takes over the pages you have in streamdeck-ui</li>
+    </ul>
+    <p>PowerDeck is not made or endorsed by Elgato.</p>
+  </description>
+  <url type="homepage">https://github.com/flajann2/powerdeck#readme</url>
+  <url type="bugtracker">https://github.com/flajann2/powerdeck/issues</url>
+  <url type="vcs-browser">https://github.com/flajann2/powerdeck</url>
+  <launchable type="desktop-id">de.atomlogik.PowerDeck.desktop</launchable>
+  <provides>
+    <binary>powerdeck-ui</binary>
+    <binary>powerdeck</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/flajann2/powerdeck/v0.1.0.0/docs/images/window.png</image>
+      <caption>A page of keys, and what the chosen one shows and does</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#f9d48a</color>
+    <color type="primary" scheme_preference="dark">#3a3222</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0.0" date="2026-12-20"/>
+  </releases>
+</component>

@@ -1,5 +1,7 @@
 /* Text labels and SVG icons, drawn with Pango and librsvg into RGBA pixels. */
 #include <fontconfig/fontconfig.h>
+
+#include <fontconfig/fcfreetype.h> /* needs the one above first */
 #include <librsvg/rsvg.h>
 #include <pango/pangocairo.h>
 #include <pango/pangofc-fontmap.h>

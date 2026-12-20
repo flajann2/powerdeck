@@ -63,8 +63,10 @@ library
                    , stm
                    , text
                    , vector
+  -- What GCC 14 refuses by default, older compilers should refuse too.
+  cc-options:        -Wall -Werror=implicit-function-declaration -Werror=int-conversion
   c-sources:         cbits/cairo_shim.c, cbits/webp_shim.c
-  pkgconfig-depends: libwebp, libwebpdemux, librsvg-2.0 >=2.46, pangocairo, pangoft2, fontconfig
+  pkgconfig-depends: libwebp, libwebpdemux, librsvg-2.0 >=2.46, pangocairo, pangoft2, fontconfig, freetype2
   if flag(hidraw)
     pkgconfig-depends: hidapi-hidraw
   else
@@ -83,4 +85,4 @@ test-suite spec
   hs-source-dirs: test
   main-is:        Spec.hs
   ghc-options:    -threaded
-  build-depends:  powerdeck, JuicyPixels, aeson, async, directory, hspec, stm, text
+  build-depends:  powerdeck, JuicyPixels, aeson, async, directory, hspec, process, stm, text

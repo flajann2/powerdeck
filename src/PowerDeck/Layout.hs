@@ -19,6 +19,21 @@ module PowerDeck.Layout
   , goTo
   , nextPage
   , press
+  , remembered
+    -- * Changing one
+  , blank
+  , emptyFace
+  , pageTitle
+  , addPage
+  , removePage
+  , renamePage
+  , faceAt
+  , editFace
+  , chooseFace
+  , addFace
+  , removeFace
+  , clearButton
+  , swapButtons
   ) where
 
 import Codec.Picture (PixelRGB8 (..))
@@ -28,12 +43,14 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text qualified as T
 
 import PowerDeck.Image.Cairo (Label)
 import PowerDeck.Model (Key)
 
 data Layout = Layout
   { pages      :: Map Int Page    -- ^ Numbered from 1, as people see them
+  , pageNames  :: Map Int Text    -- ^ Only those that have been given one
   , firstPage  :: Int
   , brightnessLevel :: Int        -- ^ Percent
   , dimAfter   :: Maybe Int       -- ^ Seconds without a key press
@@ -127,3 +144,80 @@ press key v = case M.lookup key (current v) >>= shown of
       _          -> (now, done ++ [Perform a])
     -- The button pressed, even if an earlier action has left its page.
     reface n l = l { pages = M.adjust (M.adjust (\b -> b { showing = n }) key) (page v) (pages l) }
+
+-- | The layout as it should be saved, so it opens again where it was left.
+remembered :: View -> Layout
+remembered v = (layout v) { firstPage = page v, brightnessLevel = level v }
+
+blank :: Layout
+blank = Layout
+  { pages = M.singleton 1 M.empty, pageNames = M.empty, firstPage = 1
+  , brightnessLevel = 80, dimAfter = Just 1800, dimTo = 10 }
+
+emptyFace :: Face
+emptyFace = Face plain []
+
+pageTitle :: Layout -> Int -> Text
+pageTitle l n = fromMaybe (T.pack ("Page " <> show n)) (M.lookup n (pageNames l))
+
+overPages :: (Map Int Page -> Map Int Page) -> View -> View
+overPages f v = v { layout = (layout v) { pages = f (pages (layout v)) } }
+
+-- | Adds an empty page with the first free number, and shows it.
+addPage :: View -> View
+addPage v = (overPages (M.insert new M.empty) v) { page = new }
+  where new = until (`M.notMember` pages (layout v)) (+ 1) 1
+
+-- | Removes a page, unless it is the only one. The others keep their numbers,
+-- so buttons that lead to them still do.
+removePage :: Int -> View -> View
+removePage n v
+  | M.size (pages (layout v)) < 2 || M.notMember n (pages (layout v)) = v
+  | otherwise = gone { page = if page v /= n then page v else
+                         maybe 1 fst (M.lookupLT n left <|> M.lookupGT n left) }
+  where
+    gone = let w = overPages (M.delete n) v
+           in w { layout = (layout w) { pageNames = M.delete n (pageNames (layout w)) } }
+    left = pages (layout gone)
+
+-- | An empty name takes it back to its number.
+renamePage :: Int -> Text -> View -> View
+renamePage n name v = v { layout = l { pageNames = change (pageNames l) } }
+  where
+    l = layout v
+    change | T.null (T.strip name) = M.delete n
+           | otherwise = M.insert n name
+
+-- | What a key on the current page shows now. Untouched keys have one empty face.
+faceAt :: Key -> View -> Face
+faceAt key v = fromMaybe emptyFace (M.lookup key (current v) >>= shown)
+
+onButton :: Key -> (Button -> Button) -> View -> View
+onButton key f v = overPages (M.adjust (M.alter (Just . f . fromMaybe new) key) (page v)) v
+  where new = Button 1 (M.singleton 1 emptyFace)
+
+-- | Changes the face a key shows now.
+editFace :: Key -> (Face -> Face) -> View -> View
+editFace key f = onButton key (\b -> b { faces = M.adjust f (showing b) (faces b) })
+
+chooseFace :: Key -> Int -> View -> View
+chooseFace key n = onButton key (\b -> if M.member n (faces b) then b { showing = n } else b)
+
+-- | Adds a copy of the face being shown, to be changed from there.
+addFace :: Key -> View -> View
+addFace key = onButton key $ \b ->
+  let new = until (`M.notMember` faces b) (+ 1) 1
+  in Button new (M.insert new (fromMaybe emptyFace (shown b)) (faces b))
+
+removeFace :: Key -> View -> View
+removeFace key = onButton key $ \b ->
+  let left = M.delete (showing b) (faces b)
+  in if M.null left then b else Button (fst (M.findMin left)) left
+
+clearButton :: Key -> View -> View
+clearButton key v = overPages (M.adjust (M.delete key) (page v)) v
+
+-- | Trades places. Moving onto an empty key is the same thing.
+swapButtons :: Key -> Key -> View -> View
+swapButtons a b v = overPages (M.adjust (\p -> put a (M.lookup b p) (put b (M.lookup a p) p)) (page v)) v
+  where put k new = M.alter (const new) k

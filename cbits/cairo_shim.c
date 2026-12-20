@@ -54,8 +54,9 @@ int pd_colour(const char *text, uint8_t rgb[3]) {
   return 1;
 }
 
-/* A font can be given as a file, installed or not, or as a family name. */
-static PangoFontDescription *describe(const char *font, PangoFontMap *map) {
+/* Also used by the window, so not static.
+   A font can be given as a file, installed or not, or as a family name. */
+PangoFontDescription *pd_describe(const char *font, PangoFontMap *map) {
   if (font[0] == '/') {
     int faces;
     FcPattern *found =
@@ -74,14 +75,14 @@ static PangoFontDescription *describe(const char *font, PangoFontMap *map) {
 
 /* across: -1 left, 0 centre, 1 right. down: 0 top to 4 bottom. */
 int pd_text(const char *text, const char *font, int pixels,
-            const uint8_t rgb[3], int across, int down, int side,
-            uint8_t *out) {
+            const uint8_t rgb[3], int across, int down, int edge,
+            int side, uint8_t *out) {
   cairo_surface_t *surface =
       cairo_image_surface_create(CAIRO_FORMAT_ARGB32, side, side);
   cairo_t *cr = cairo_create(surface);
   PangoFontMap *map = pango_cairo_font_map_get_default();
   PangoLayout *layout = pango_cairo_create_layout(cr);
-  PangoFontDescription *d = describe(font, map);
+  PangoFontDescription *d = pd_describe(font, map);
   pango_font_description_set_absolute_size(d, pixels * PANGO_SCALE);
   pango_layout_set_font_description(layout, d);
   pango_font_description_free(d);
@@ -95,7 +96,7 @@ int pd_text(const char *text, const char *font, int pixels,
   /* A black edge keeps the label readable over any picture. */
   cairo_save(cr);
   cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-  cairo_set_line_width(cr, 4);
+  cairo_set_line_width(cr, edge);
   pango_cairo_layout_path(cr, layout);
   cairo_stroke(cr);
   cairo_restore(cr);

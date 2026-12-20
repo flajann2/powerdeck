@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PowerDeck
+Comment=Set up and run a Stream Deck
+Exec=powerdeck-ui
+Icon=input-keyboard
+Categories=Utility;Settings;GTK;
+Keywords=streamdeck;elgato;macro;

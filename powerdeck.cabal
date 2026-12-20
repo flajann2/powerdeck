@@ -18,6 +18,7 @@ extra-source-files: test/fixtures/*.txt
                     test/fixtures/*.gif
                     test/fixtures/*.webp
                     udev/70-powerdeck.rules
+                    data/de.atomlogik.PowerDeck.desktop
 
 source-repository head
   type:     git
@@ -53,6 +54,8 @@ library
                      PowerDeck.Layout
                      PowerDeck.Model
                      PowerDeck.Protocol
+                     PowerDeck.Settings
+                     PowerDeck.Station
                      PowerDeck.Transport
   build-depends:     JuicyPixels >=3.3
                    , aeson >=2
@@ -79,6 +82,18 @@ executable powerdeck
   main-is:        Main.hs
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N4 -A4m"
   build-depends:  powerdeck, JuicyPixels, directory, filepath, stm, text
+
+-- The window. It calls GTK's C interface itself, see ui/Gtk.hs.
+executable powerdeck-ui
+  import:            shared
+  hs-source-dirs:    ui
+  main-is:           Main.hs
+  other-modules:     Gtk
+  ghc-options:       -threaded -rtsopts "-with-rtsopts=-N4 -A4m"
+  cc-options:        -Wall -Werror=implicit-function-declaration -Werror=int-conversion
+  c-sources:         ui/ui_shim.c
+  pkgconfig-depends: gtk4 >=4.12
+  build-depends:     powerdeck, JuicyPixels, async, filepath, stm, text, unix, vector
 
 test-suite spec
   import:         shared

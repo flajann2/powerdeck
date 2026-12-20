@@ -27,7 +27,7 @@ foreign import ccall safe "pd_svg"
 foreign import ccall unsafe "pd_colour"
   c_colour :: CString -> Ptr Word8 -> IO CInt
 foreign import ccall safe "pd_text"
-  c_text :: CString -> CString -> CInt -> Ptr Word8 -> CInt -> CInt -> CInt -> Ptr Word8 -> IO CInt
+  c_text :: CString -> CString -> CInt -> Ptr Word8 -> CInt -> CInt -> CInt -> CInt -> Ptr Word8 -> IO CInt
 
 data Across = AtLeft | Centred | AtRight
   deriving (Eq, Ord, Show, Enum)
@@ -44,14 +44,15 @@ data Label = Label
   , labelDown   :: Down
   } deriving (Eq, Ord, Show)
 
--- | Draws a label on a transparent square.
-drawLabel :: Int -> Label -> IO (Image PixelRGBA8)
-drawLabel side l =
+-- | Draws a label on a transparent square, with its lettering so many times
+-- larger than it asks for.
+drawLabel :: Int -> Int -> Label -> IO (Image PixelRGBA8)
+drawLabel scale side l =
   B.useAsCString (T.encodeUtf8 (labelText l)) $ \text ->
   B.useAsCString (T.encodeUtf8 (labelFont l)) $ \font ->
   withArray [r, g, b] $ \colour -> fmap snd . square side $
-    c_text text font (int (max 1 (labelPixels l))) colour
-      (int (fromEnum (labelAcross l) - 1)) (int (fromEnum (labelDown l))) (int side)
+    c_text text font (int (scale * max 1 (labelPixels l))) colour
+      (int (fromEnum (labelAcross l) - 1)) (int (fromEnum (labelDown l))) (int (4 * scale)) (int side)
   where
     PixelRGB8 r g b = labelColour l
     int = fromIntegral :: Int -> CInt

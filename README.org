@@ -18,28 +18,29 @@
    at least, and beyond.
 
 ** Status
-   The core works against a simulated deck: pictures on keys, animated WebP and
-   GIF, brightness, key presses, dials and the touch strip. It has not yet been
-   tried on a real one. Its USB reports are tested against what the Python
-   library sends.
+   PowerDeck runs on a real deck, an Original V2. The window, =powerdeck-ui=,
+   shows your pages, lets you change them, and drives the deck while it is open.
+   It starts with the pages you already have in streamdeck-ui or
+   streamdeck-linux-gui: icons, labels, commands, brightness, page switching,
+   button states and dimming.
 
-   =powerdeck run= uses the pages you already have in streamdeck-ui or
-   streamdeck-linux-gui: icons (SVG included), labels, commands, brightness,
-   page switching, button states and dimming. It does not press keys or type
-   text yet, and says so when a button asks for it. It only reads the old
-   settings, and forgets button states when it stops.
+   Changes are saved in =~/.config/powerdeck/settings.json=. The old program's
+   file is only ever read, and no longer used once that one exists.
 
-   There is no window yet, only the terminal. A background service with DBus, macrosets and the GTK interface come next.
+   Still to come: a background service, so the window need not stay open;
+   pressing keys and typing text, which imported buttons keep but cannot do yet;
+   macrosets.
 
    Supported: Original, Original V2, MK.2, Mini, XL, Neo (keys only, not its
    info screen), + (keys, dials and touch events, not drawing on the strip) and
    Pedal. Not yet: Studio and + XL.
 
 ** Building
-   It needs GHC 9.2 or later, cabal, hidapi, libwebp, Pango and librsvg. On Arch:
+   It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp,
+   Pango and librsvg. On Arch:
 
    #+begin_src fish
-   aura -S hidapi libwebp pango librsvg
+   aura -S gtk4 hidapi libwebp pango librsvg
    cabal build
    cabal test --test-show-details=direct
    #+end_src
@@ -55,6 +56,7 @@
    Only one program should drive a deck at a time, so quit streamdeck-ui first.
 
    #+begin_src fish
+   cabal run powerdeck-ui                            # the window
    cabal run powerdeck -- pages                      # every page, as text
    cabal run powerdeck -- pages --pictures ~/pages   # and as pictures
    cabal run powerdeck -- run
@@ -66,6 +68,13 @@
 
    If =doctor= says the deck refuses messages, unplug it and plug it back in.
    Decks get stuck like that when a program using them is killed outright.
+
+   To have the window in your launcher:
+
+   #+begin_src fish
+   cabal install exe:powerdeck-ui exe:powerdeck --overwrite-policy=always
+   cp data/de.atomlogik.PowerDeck.desktop ~/.local/share/applications/
+   #+end_src
 
    While =run= is going, Enter shows the next page and a number shows that page,
    so pages that no button leads to can be reached too.
@@ -80,7 +89,14 @@
    - =Layout= :: pages, buttons and their faces. A key press is a pure step to
      the next view, plus effects to carry out.
    - =Import= :: turns streamdeck-ui settings into a layout.
-   - =Daemon= :: keeps a layout alive on a deck.
+   - =Daemon= :: makes a deck follow a shared view of its layout.
+   - =Station= :: opens decks as they come, each with its own view.
+   - =Settings= :: PowerDeck's own file, readable JSON.
+   - =ui/Main.hs= :: the window. It follows the same view as the deck, so either
+     can change it and both show it.
+   - =ui/Gtk.hs= :: the little of GTK 4 that takes, called through its C
+     interface. Generated bindings depend on the compiler and on the GTK they
+     were generated from. This builds in seconds with any of either.
    - =Transport= :: a record of functions, so a fake deck can replace the real
      one. The tests use it, and glomming and a virtual deck can too.
    - =HID= :: the real transport, over hidapi. =-f hidraw= picks the hidraw

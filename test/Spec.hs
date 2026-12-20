@@ -244,6 +244,9 @@ main = do
         let (c, want) = maybe (error line) id (decodeStrict (encodeUtf8 (pack line))) :: (String, Maybe [String])
         it (show c) $ either (const Nothing) Just (splitCommand c) `shouldBe` want
 
+    it "commands leave the sandbox when there is one" $ do
+      (forHost True ["fish", "-c", "a b"], forHost False ["x"]) `shouldBe` (["flatpak-spawn", "--host", "fish", "-c", "a b"], ["x"])
+
     describe "pressing keys" $ do
       it "changes page and face, and remembers the face" $ do
         l <- fst . (\v -> (v, ())) <$> (readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts))

@@ -1,0 +1,36 @@
+#+TITLE: Getting PowerDeck onto Flathub
+
+* What is missing
+  The manifest, =de.atomlogik.PowerDeck.yaml=. Flathub's [[https://docs.flathub.org/docs/for-app-authors/requirements][rules]] say that a manifest
+  must not contain AI-generated or AI-assisted content, and that disclosing it
+  does not make it allowed. Much of PowerDeck was written with Claude, so the
+  manifest is left for a person to write from scratch.
+
+  The rest may be submitted, if it is disclosed, and is then up to the reviewer.
+
+* What has to be disclosed
+  The affected parts and roughly how much of them. As of 0.1.0.0:
+  + written by Claude, directed and tested on hardware by Fred Mitchell: the
+    code in =src/=, =ui/=, =app/= and =cbits/=, the tests, =Makefile=, =install.sh=,
+    and everything in =packaging/=
+  + by Fred Mitchell: the project's goals, architecture and feature list
+
+  The pull request, its description, and replies to reviewers have to be written
+  by a person too, and no AI tool may open it or be asked to review it.
+
+* What PowerDeck needs, for whoever writes the manifest
+  + To build: GHC 9.2 or later, and cabal's dependencies offline. =make
+    flatpak-sources= has cabal-flatpak list those.
+  + Libraries: GTK 4.12 or later, Pango, Cairo, fontconfig, librsvg, libwebp with
+    libwebpdemux, and hidapi's libusb backend. Check which the runtime has.
+  + The deck is a USB device, opened through libusb.
+  + Commands on keys are the user's own programs. In a sandbox PowerDeck starts
+    them with =flatpak-spawn --host=, which needs to talk to
+    org.freedesktop.Flatpak. That undoes most of the sandbox, so expect to be
+    asked about it. Without it PowerDeck works, but commands do not run.
+  + The status bar icon talks to org.kde.StatusNotifierWatcher. In a sandbox it
+    does not ask to own a name.
+  + Pictures are read from wherever the user keeps them, each time it starts.
+  + =~/.streamdeck_ui.json= is read and written, for those who have one.
+  + =powerdeck.service= is of no use in a Flatpak, so starting at login still
+    needs something there. The Background portal is the usual way.

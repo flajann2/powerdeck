@@ -207,8 +207,10 @@ static void registered(GObject *bus, GAsyncResult *result, gpointer d) {
 static void watcher_came(GDBusConnection *bus, const gchar *name, const gchar *owner,
                          gpointer d) {
   (void)name, (void)owner, (void)d;
+  /* A Flatpak may not own that name. Then we go by our connection alone, and
+     say where on it the item is, as libappindicator does. */
   g_dbus_connection_call(bus, WATCHER, "/StatusNotifierWatcher", WATCHER,
-                         "RegisterStatusNotifierItem", g_variant_new("(s)", tray.name),
+                         "RegisterStatusNotifierItem", g_variant_new("(s)", tray.name ? tray.name : ITEM_PATH),
                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, registered, NULL);
 }
 
@@ -217,7 +219,7 @@ static void watcher_went(GDBusConnection *bus, const gchar *name, gpointer d) {
   tray.watched = FALSE;
 }
 
-static void named(GDBusConnection *bus, const gchar *name, gpointer d) {
+static void look_for_bar(GDBusConnection *bus, const gchar *name, gpointer d) {
   (void)name, (void)d;
   g_bus_watch_name_on_connection(bus, WATCHER, G_BUS_NAME_WATCHER_FLAGS_NONE,
                                  watcher_came, watcher_went, NULL, NULL);
@@ -230,12 +232,16 @@ void tray_start(GDBusConnection *bus, TrayCallback chosen) {
   GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(INTERFACES, NULL);
   tray.bus = bus;
   tray.chosen = chosen;
-  tray.name = g_strdup_printf("org.kde.StatusNotifierItem-%d-1", (int)getpid());
   g_dbus_connection_register_object(bus, ITEM_PATH, node->interfaces[0], &item, NULL, NULL, NULL);
   g_dbus_connection_register_object(bus, MENU_PATH, node->interfaces[1], &menu, NULL, NULL, NULL);
   g_dbus_node_info_unref(node);
-  g_bus_own_name_on_connection(bus, tray.name, G_BUS_NAME_OWNER_FLAGS_NONE, named,
-                               NULL, NULL, NULL);
+  if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS)) {
+    look_for_bar(bus, NULL, NULL);
+  } else {
+    tray.name = g_strdup_printf("org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    g_bus_own_name_on_connection(bus, tray.name, G_BUS_NAME_OWNER_FLAGS_NONE,
+                                 look_for_bar, NULL, NULL, NULL);
+  }
 }
 
 void tray_look(const char *tip, const guint8 *pixels, const int *sides, int count) {

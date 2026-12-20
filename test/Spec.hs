@@ -14,11 +14,12 @@ import Data.Foldable (toList)
 import Data.IORef
 import Data.List qualified
 import Data.Map.Strict qualified as M
-import Data.Text (pack)
+import Data.Text (isInfixOf, isSuffixOf, pack)
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
-import System.Directory (removeFile)
+import System.Directory
+import System.Environment (setEnv)
 import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
 import System.Process (readProcess)
 import System.Timeout (timeout)
@@ -34,6 +35,7 @@ import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
 import PowerDeck.Import
 import PowerDeck.Layout
+import PowerDeck.Mirror
 import PowerDeck.Model
 import PowerDeck.Protocol
 import PowerDeck.Settings
@@ -150,6 +152,69 @@ main = do
         loadFrom (f <> ".bak") `shouldReturn` Right one
       it "are not read if a newer version made them" $
         decodeSettings "{\"powerdeck\": 99, \"decks\": {}}" `shouldSatisfy` either (const True) (const False)
+
+    describe "keeping streamdeck-ui's settings in step" $ do
+      let redo l = rewrite "/home/me" M.empty (M.singleton "CL01A0" l)
+          change k f l = layout (editFace (Key k) f (open l))
+      it "leaves an unchanged file as it is, to the byte" $ do
+        b <- B.readFile (fixture "settings-v2.json")
+        Imported s <- either fail pure (parseSettings "/home/me" b)
+        (rewrite "/home/me" M.empty s b == Right b) `shouldBe` True
+      it "changes only what was changed" $ do
+        b <- B.readFile (fixture "settings-v2.json")
+        Imported s <- either fail pure (parseSettings "/home/me" b)
+        new <- either fail pure (redo (change 1 (\f -> f { actions = [Run "café \"x\" 🎵", GoTo 5] }) (s M.! "CL01A0")) b)
+        let different = [(o, n) | (o, n) <- zip (B.split 10 b) (B.split 10 new), o /= n]
+        map snd different `shouldBe` [ "                                \"command\": \"caf\\u00e9 \\\"x\\\" \\ud83c\\udfb5\",", "                                \"switch_page\": 5," ]
+        length (B.split 10 b) `shouldBe` length (B.split 10 new)
+      it "writes what it can read back" $ do
+        forM_ ["settings-v2.json", "settings-v1.json"] $ \f -> do
+          b <- B.readFile (fixture f)
+          Imported s <- either fail pure (parseSettings "/home/me" b)
+          let edited = fmap (\l -> remembered ((swapButtons (Key 0) (Key 3) (addFace (Key 3) (addPage (open l)))) { level = 33 })) s
+              used l = l { pages = M.filter (any ((/= emptyFace)) . faces) <$> pages l }
+          new <- either fail pure (rewrite "/home/me" M.empty edited b)
+          fmap (fmap used . layouts) (parseSettings "/home/me" new) `shouldBe` Right (used <$> edited)
+      it "keeps ~ in paths, other decks, and things it does not know" $ do
+        let b = "{\"streamdeck_ui_version\":2,\"more\":1,\"state\":{\"X\":{\"buttons\":{},\"page\":0},\"A\":{\"buttons\":{\"0\":{\"0\":{\"state\":0,\"states\":{\"0\":{\"icon\":\"~/i.png\",\"odd\":7}}}}},\"page\":0}}}"
+        Imported s <- either fail pure (parseSettings "/home/me" b)
+        new <- either fail pure (rewrite "/home/me" M.empty (M.singleton "A" (change 0 (\f -> f { actions = [Run "x"] }) (s M.! "A"))) b)
+        forM_ ["~/i.png", "\"odd\": 7", "\"more\": 1", "\"X\"", "\"command\": \"x\""] $ \t -> (t :: ByteString, t `B.isInfixOf` new) `shouldBe` (t, True)
+      it "names the file of a font" $ do
+        Just f <- fontFile "Liberation Sans Bold"
+        (".ttf" `isSuffixOf` f, "Bold" `isInfixOf` f) `shouldBe` (True, True)
+      it "goes both ways, and keeps whatever it replaces" $ do
+        dir <- makeAbsolute "dist-newstyle/mirror"     -- relative ones are not honoured
+        let old = dir <> "/old.json"
+            press' l = change 0 (\f -> f { actions = [Run l] })
+        _ <- try (removeDirectoryRecursive dir) :: IO (Either IOException ())
+        createDirectoryIfMissing True dir
+        copyFile (fixture "settings-v2.json") old
+        first <- B.readFile old
+        setEnv "STREAMDECK_UI_CONFIG" old >> setEnv "XDG_STATE_HOME" dir
+        ours <- loadFrom old >>= either fail pure
+        let mine = M.adjust ((\l -> l { pageNames = M.singleton 2 "Music" }) . press' "mine") "CL01A0" ours
+        catchUp mine `shouldReturn` Nothing
+        reflect mine `shouldReturn` Nothing
+        B.readFile (old <> ".before-powerdeck") `shouldReturn` first
+        catchUp mine `shouldReturn` Nothing
+        -- The old program changes another key while we are away.
+        now <- B.readFile old
+        Imported n <- either fail pure (parseSettings "/" now)
+        let theirs = M.adjust (change 3 (\f -> f { actions = [Run "theirs"] })) "CL01A0" n
+        either fail (B.writeFile old) (rewrite "/" M.empty theirs now)
+        Just both <- catchUp mine
+        let l = both M.! "CL01A0"
+            runs k = actions (faceAt (Key k) (open l))
+        (runs 0, runs 3, pageNames l) `shouldBe` ([Run "mine"], [Run "theirs"], M.singleton 2 "Music")
+        -- And while we are not.
+        Just said <- reflect mine
+        said `shouldContain` "conflict"
+        B.readFile (old <> ".conflict") >>= (`shouldSatisfy` B.isInfixOf "theirs")
+      it "does not make a file for those who never had one" $ do
+        setEnv "STREAMDECK_UI_CONFIG" "dist-newstyle/mirror/none.json"
+        reflect (M.singleton "A" blank) `shouldReturn` Nothing
+        doesFileExist "dist-newstyle/mirror/none.json" `shouldReturn` False
 
     describe "editing" $ do
       let run c = editFace (Key 3) (\f -> f { actions = [Run c] })
@@ -299,7 +364,7 @@ main = do
           (t, sent, _) <- fake 0
           r <- try (stoppingCleanly (runDeck originalV2 t (\_ -> raiseSignal signal >> threadDelay 2000000)))
           r `shouldBe` Left UserInterrupt
-          (B.take 2 . head <$> readIORef sent) `shouldReturn` B.pack [3, 2]
+          (map (B.take 2) . take 1 <$> readIORef sent) `shouldReturn` [B.pack [3, 2]]
       it "refuses keys that are not there" $ do
         (t, _, _) <- fake 0
         runDeck mini t (\d -> clearKey d (Key 6)) `shouldThrow` (\(NoSuchKey k) -> k == Key 6)

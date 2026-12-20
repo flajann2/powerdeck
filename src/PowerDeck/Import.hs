@@ -1,17 +1,18 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Reads the settings of streamdeck-ui and streamdeck-linux-gui. Only ever
--- reads: the old program's file is never written to.
+-- | Reads the settings of streamdeck-ui and streamdeck-linux-gui.
+-- "PowerDeck.Mirror" writes them.
 module PowerDeck.Import
   ( Imported (..)
   , defaultSettings
   , readSettings
   , parseSettings
+  , oldFace
   ) where
 
 import Codec.Picture (PixelRGB8 (..))
 import Control.Exception (IOException, try)
 import Data.Aeson
-import Data.Aeson.Types (Parser)
+import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.Map.Strict (Map)
@@ -49,11 +50,13 @@ parseSettings :: FilePath -> ByteString -> Either String Imported
 parseSettings home bytes = getImported <$> eitherDecodeStrict bytes
   where
     getImported (File f) = Imported (expand <$> f)
-    expand l = l { pages = fmap (fmap (\b -> b { faces = expandFace <$> faces b })) (pages l) }
-    expandFace f = f { look = (look f) { icon = tilde <$> icon (look f) } }
-    tilde = \case
-      '~' : '/' : rest -> home </> rest
-      p -> p
+    expand l = l { pages = fmap (fmap (\b -> b { faces = athome home <$> faces b })) (pages l) }
+
+athome :: FilePath -> Face -> Face
+athome home f = f { look = (look f) { icon = tilde <$> icon (look f) } }
+  where tilde = \case
+          '~' : '/' : rest -> home </> rest
+          p -> p
 
 newtype File = File (Map String Layout)
 
@@ -92,6 +95,10 @@ multi = withObject "button" $ \o -> do
   let fs = M.mapKeysMonotonic (+ 1) states
       n  = if M.member (now + 1) fs then now + 1 else maybe 1 fst (M.lookupMin fs)
   pure (Button n fs)
+
+-- | One state of a button, as the old program has it.
+oldFace :: FilePath -> Value -> Maybe Face
+oldFace home = fmap (athome home) . parseMaybe face
 
 face :: Value -> Parser Face
 face = withObject "button state" $ \o -> do

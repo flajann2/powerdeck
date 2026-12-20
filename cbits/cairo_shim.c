@@ -107,3 +107,23 @@ int pd_text(const char *text, const char *font, int pixels,
   cairo_destroy(cr);
   return finish(surface, side, out);
 }
+
+/* The file behind a font, for programs that only know files. Free with free. */
+char *pd_font_file(const char *font) {
+  PangoFontMap *map = pango_cairo_font_map_get_default();
+  PangoContext *context = pango_font_map_create_context(map);
+  PangoFontDescription *d = pd_describe(font, map);
+  PangoFont *found = pango_font_map_load_font(map, context, d);
+  FcPattern *pattern = NULL;
+  FcChar8 *file = NULL;
+  char *copy = NULL;
+  if (found != NULL && PANGO_IS_FC_FONT(found)) {
+    g_object_get(found, "pattern", &pattern, NULL);
+    if (pattern && FcPatternGetString(pattern, FC_FILE, 0, &file) == FcResultMatch)
+      copy = strdup((const char *)file);
+  }
+  g_clear_object(&found);
+  pango_font_description_free(d);
+  g_object_unref(context);
+  return copy;
+}

@@ -34,6 +34,7 @@ module PowerDeck.Layout
   , removeFace
   , clearButton
   , swapButtons
+  , guessSpec
   ) where
 
 import Codec.Picture (PixelRGB8 (..))
@@ -46,7 +47,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 
 import PowerDeck.Image.Cairo (Label)
-import PowerDeck.Model (Key)
+import PowerDeck.Model
 
 data Layout = Layout
   { pages      :: Map Int Page    -- ^ Numbered from 1, as people see them
@@ -221,3 +222,13 @@ clearButton key v = overPages (M.adjust (M.delete key) (page v)) v
 swapButtons :: Key -> Key -> View -> View
 swapButtons a b v = overPages (M.adjust (\p -> put a (M.lookup b p) (put b (M.lookup a p) p)) (page v)) v
   where put k new = M.alter (const new) k
+
+-- | Settings do not say which model they are for. This is the smallest deck
+-- that has all the keys they mention.
+guessSpec :: Layout -> Spec
+guessSpec l
+  | highest < 6  = mini
+  | highest < 8  = neo
+  | highest < 15 = originalV2
+  | otherwise    = xl
+  where highest = maximum (0 : [k | p <- M.elems (pages l), Key k <- M.keys p])

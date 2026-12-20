@@ -1,3 +1,4 @@
+{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | The PowerDeck window.
 --
@@ -26,12 +27,14 @@ import Data.Text.IO qualified as T
 import Foreign (nullPtr)
 import GHC.Clock (getMonotonicTime)
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
+import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (takeFileName)
 import System.IO
 import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, sigTERM)
 
 import Gtk
+import Icon
 import PowerDeck.Daemon
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
@@ -45,6 +48,62 @@ main :: IO ()
 main = do
   setForeignEncoding utf8 >> setFileSystemEncoding utf8
   hSetEncoding stderr utf8
+  getArgs >>= \case
+    []               -> start True
+    ["--background"] -> start False
+    _ -> hPutStrLn stderr "powerdeck-ui [--background]\n\n  --background   start without the window, only the icon in the status bar" >> exitWith (ExitFailure 2)
+
+-- | Nothing may touch decks or settings before we know we are the only one.
+start :: Bool -> IO ()
+start showIt = do
+  works  <- newIORef (error "not started")
+  window <- newIORef Nothing
+  -- Being started counts as being activated, which is not to open the window
+  -- of one meant for the background.
+  quiet  <- newIORef (not showIt)
+  let appear app = do
+        w <- readIORef works
+        readIORef window >>= \case
+          Just shown' -> shown'
+          Nothing     -> build w app >>= writeIORef window . Just
+      activate app = readIORef quiet >>= \q -> writeIORef quiet False >> unless q (appear app)
+      startup app = do
+        w <- prepare
+        writeIORef works w
+        bus <- desktopBus app
+        look' <- newIORef Nothing
+        let refresh = do
+              done <- readTVarIO (leaving w)
+              lit <- not . M.null <$> readTVarIO (attached (station w))
+              before <- readIORef look'
+              when (before /= Just lit) $ do
+                icons <- mapM (trayIcon lit) [22, 24, 32, 48, 64]
+                trayLook (if lit then "Your Stream Deck is connected" else "No Stream Deck connected") [i | Right i <- icons]
+                writeIORef look' (Just lit)
+              if done then False <$ quit app else pure True
+        _ <- refresh
+        when (bus /= nullPtr) $ startTray bus $ \case
+          1 -> appear app
+          _ -> quit app
+        every 500 refresh
+  code <- runApplication "de.atomlogik.PowerDeck" showIt startup activate $ \run -> do
+    w <- readIORef works
+    withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ -> run
+      `finally` finish w
+  when (code /= 0) $ exitWith (ExitFailure code)
+
+-- | What the window and the background share.
+data Works = Works
+  { station :: Station
+  , news    :: TVar (Maybe Text)
+  , leaving :: TVar Bool
+  , tell    :: Notice -> IO ()
+  , keep    :: IO ()          -- ^ Saves changes, for as long as it runs
+  , finish  :: IO ()          -- ^ Saves what was changed in the last moment
+  }
+
+prepare :: IO Works
+prepare = do
   own <- ownSettings
   loaded <- load
   let (source, saved, problem) = case loaded of
@@ -52,32 +111,31 @@ main = do
         Left why        -> (Nowhere, M.empty, Just why)
   fresh <- case source of { Own _ -> catchUp saved; _ -> pure Nothing }
   let settings = fromMaybe saved fresh
-  station <- newStation settings
-  leaving <- newTVarIO False
-  news <- newTVarIO $ case (problem, source) of
+  decksNow <- newStation settings
+  over <- newTVarIO False
+  said <- newTVarIO $ case (problem, source) of
     (Just why, _) -> Just ("Your settings could not be read, so nothing will be saved. " <> T.pack why)
     (_, OldProgram f) -> Just (T.pack ("These pages come from " <> takeFileName f
       <> ". Changes are saved there too, so streamdeck-ui stays in step. The file as it is now will be kept as "
       <> takeFileName f <> ".before-powerdeck."))
     _ | isJust fresh -> Just "streamdeck-ui has changed these pages since PowerDeck last ran. Its changes are in."
     _ -> Nothing
-  let tell n = case n of
-        NowShowing _ -> pure ()
-        _ -> hPutStrLn stderr (explain n) >> atomically (writeTVar news (Just (T.pack (explain n))))
-      keep = if isJust problem then forever (threadDelay maxBound)
-             else inStep settings (complain news) >> keepSaved own station saved (complain news)
   -- GTK owns the main thread, so signals only leave a note for it.
   forM_ [sigINT, sigTERM, sigHUP] $ \s ->
-    installHandler s (Catch (atomically (writeTVar leaving True))) Nothing
-  code <- withAsync (attend tell station) $ \_ -> withAsync keep $ \_ ->
-    runApplication "de.atomlogik.PowerDeck" (activate station news leaving tell)
-  -- Whatever was changed in the last moment.
-  unless (isJust problem) $ do
-    s <- atomically (settingsNow station)
-    kept <- loadFrom own
-    when (s /= saved && kept /= Right s) $ save own s
-    inStep s (complain news)
-  when (code /= 0) $ exitWith (ExitFailure code)
+    installHandler s (Catch (atomically (writeTVar over True))) Nothing
+  pure Works
+    { station = decksNow, news = said, leaving = over
+    , tell = \case
+        NowShowing _ -> pure ()
+        n -> complain said (T.pack (explain n))
+    , keep = if isJust problem then forever (threadDelay maxBound)
+             else inStep settings (complain said) >> keepSaved own decksNow saved (complain said)
+    , finish = unless (isJust problem) $ do
+        s <- atomically (settingsNow decksNow)
+        kept <- loadFrom own
+        when (s /= saved && kept /= Right s) $ save own s
+        inStep s (complain said)
+    }
 
 complain :: TVar (Maybe Text) -> Text -> IO ()
 complain news t = T.hPutStrLn stderr t >> atomically (writeTVar news (Just t))
@@ -146,15 +204,10 @@ style = unlines
   , ".page-name { font-weight: 600; }"
   ]
 
-activate :: Station -> TVar (Maybe Text) -> TVar Bool -> (Notice -> IO ()) -> Object -> IO ()
-activate station news leaving tell app = do
-  already <- activeWindow app
-  if already /= nullPtr then present already else do
-    css style
-    build station news leaving tell app
-
-build :: Station -> TVar (Maybe Text) -> TVar Bool -> (Notice -> IO ()) -> Object -> IO ()
-build station news leaving tell app = do
+-- | Makes the window. The result shows it again once it has been closed.
+build :: Works -> Object -> IO (IO ())
+build Works { station, news, leaving, tell } app = do
+  css style
   window <- applicationWindow app
   windowTitle window "PowerDeck"
   windowSize window 1120 700
@@ -405,6 +458,11 @@ build station news leaving tell app = do
   everything <- column 0 [pure newsRow, pure body]
   setWindowChild window everything
 
+  quitButton <- textButton "Quit PowerDeck"
+  on quitButton "clicked" $ quit app
+  tooltip quitButton "Closing the window leaves the deck working. This stops it."
+  append deckBox quitButton
+
   let picturesOf v = S.fromList (plain : [look f | p <- M.elems (pages (layout v)), b <- M.elems p, f <- M.elems (faces b)])
 
       -- Draws off the main thread; the textures are made here once it is done.
@@ -545,7 +603,8 @@ build station news leaving tell app = do
 
       tick = do
         done <- readTVarIO leaving
-        if done then quit app else do
+        up <- isVisible window
+        if done || not up then pure False else do
           s <- scene
           old <- readIORef before
           when (old /= Just s) $ do
@@ -565,9 +624,24 @@ build station news leaving tell app = do
           problem <- maybe Nothing wrong . M.lookup (look (faceAt (keyNow s) (viewNow s))) <$> readIORef reels
           visible pictureWrong (isJust problem)
           forM_ problem (setLabel pictureWrong . T.pack)
-  tick
-  every 33 tick
-  present window
+          pure True
+
+      appear = do
+        up <- isVisible window
+        present window
+        unless up $ every 33 tick
+
+  -- Closed, the window costs nothing: no timer, and no pictures kept.
+  hidesOnClose window $ do
+    forgetReels (const False)
+    readIORef cells >>= mapM_ (\c -> writeIORef (cellShows c) nullPtr)
+    seen <- trayShown
+    unless seen $ notify app "PowerDeck is still running"
+      "Your deck keeps working. Start PowerDeck again to see the window, or quit it from the Deck menu there."
+  appear
+  _ <- tick
+  pure appear
+
 
 -- Pieces ------------------------------------------------------------------------
 

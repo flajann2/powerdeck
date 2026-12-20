@@ -1,0 +1,14 @@
+[Unit]
+Description=PowerDeck, for Stream Decks
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/powerdeck-ui --background
+Restart=on-failure
+RestartSec=2
+# Programs started from a key are not ours to stop.
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target

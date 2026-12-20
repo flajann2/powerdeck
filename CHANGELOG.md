@@ -1,5 +1,10 @@
 # Changelog for PowerDeck
 
+## 0.1.0.1
+
+- Upper bounds on the libraries it needs
+- `make release` tags master, also in a jj repository
+
 ## 0.1.0.0
 
 - New core: deck discovery, keys, dials, touch, brightness

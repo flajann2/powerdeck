@@ -19,6 +19,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory (removeFile)
+import System.Process (readProcess)
 import System.Timeout (timeout)
 import Test.Hspec hiding (Spec)
 import Text.Printf (printf)
@@ -94,6 +95,14 @@ main = do
       it "makes files of the size the original's firmware expects" $
         map (B.length . nativeBytes . frameShown) (toList (frames (solid original (PixelRGB8 1 2 3)))) `shouldBe` [15606]
 
+      it "uses a font given as a file, and the default if it is missing" $ do
+        found <- lines <$> readProcess "fc-list" [":lang=en:scalable=true", "file"] ""
+        let files = [takeWhile (/= ':') f | f <- found, any (`Data.List.isInfixOf` f) [".ttf", ".otf"]]
+            draw f = imageData <$> drawLabel 72 (Label "Wig" f 20 (PixelRGB8 255 255 255) Centred Middle)
+        drawn <- mapM (draw . pack) (take 40 files)
+        usual <- draw ""
+        any (/= usual) drawn `shouldBe` not (null files)
+        draw "/nowhere/lost.ttf" `shouldReturn` usual
       it "writes JPEGs with a JFIF header" $
         map (B.take 4 . nativeBytes . frameShown) (toList (frames (solid xl (PixelRGB8 1 2 3))))
           `shouldBe` [B.pack [0xff, 0xd8, 0xff, 0xe0]]

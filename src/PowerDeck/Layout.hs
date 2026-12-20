@@ -23,7 +23,7 @@ module PowerDeck.Layout
 
 import Codec.Picture (PixelRGB8 (..))
 import Control.Applicative ((<|>))
-import Data.List (foldl')
+import Data.List qualified as L
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe)
@@ -115,7 +115,7 @@ nextPage v = maybe v (\(n, _) -> v { page = n }) (following <|> M.lookupMin ever
 press :: Key -> View -> (View, [Effect])
 press key v = case M.lookup key (current v) >>= shown of
   Nothing   -> (v, [])
-  Just face -> foldl' act (v, []) (actions face)
+  Just face -> L.foldl' act (v, []) (actions face)
   where
     act (now, done) a = case a of
       Brighten n -> (now { level = max 0 (min 100 (level now + n)) }, done)

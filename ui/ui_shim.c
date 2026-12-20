@@ -149,3 +149,16 @@ void ui_css(const char *css) {
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_object_unref(p);
 }
+
+/* So that the request is sent before this process ends. */
+void ui_flush(GApplication *app) {
+  GDBusConnection *bus = g_application_get_dbus_connection(app);
+  if (bus) g_dbus_connection_flush_sync(bus, NULL, NULL);
+}
+
+void ui_notify(GApplication *app, const char *title, const char *body) {
+  GNotification *n = g_notification_new(title);
+  g_notification_set_body(n, body);
+  g_application_send_notification(app, "powerdeck", n);
+  g_object_unref(n);
+}

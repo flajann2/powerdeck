@@ -56,4 +56,6 @@ jobs:
           export GSK_RENDERER=cairo GDK_BACKEND=x11 DISPLAY=:9
           Xvfb :9 -screen 0 1280x800x24 & sleep 2
           ui="$(cabal list-bin exe:powerdeck-ui --enable-tests)"
-          dbus-run-session -- sh -c '"$1" & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui"
+          for how in "" --background; do
+            dbus-run-session -- sh -c '"$1" $2 & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui" "$how"
+          done

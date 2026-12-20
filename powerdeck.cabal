@@ -19,6 +19,10 @@ extra-source-files: test/fixtures/*.txt
                     test/fixtures/*.webp
                     udev/70-powerdeck.rules
                     data/de.atomlogik.PowerDeck.desktop
+                    data/de.atomlogik.PowerDeck.svg
+                    data/powerdeck.service
+                    install.sh
+                    ui/tray.h
 
 source-repository head
   type:     git
@@ -89,10 +93,11 @@ executable powerdeck-ui
   import:            shared
   hs-source-dirs:    ui
   main-is:           Main.hs
-  other-modules:     Gtk
+  other-modules:     Gtk, Icon
   ghc-options:       -threaded -rtsopts "-with-rtsopts=-N4 -A4m"
   cc-options:        -Wall -Werror=implicit-function-declaration -Werror=int-conversion
-  c-sources:         ui/ui_shim.c
+  c-sources:         ui/tray.c, ui/ui_shim.c
+  include-dirs:      ui
   pkgconfig-depends: gtk4 >=4.12
   build-depends:     powerdeck, JuicyPixels, async, filepath, stm, text, unix, vector
 

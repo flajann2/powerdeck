@@ -34,9 +34,13 @@
 
    The old program has no page names, so those are in PowerDeck's file only.
 
-   Still to come: a background service, so the window need not stay open;
-   pressing keys and typing text, which imported buttons keep but cannot do yet;
-   macrosets.
+   Closing the window leaves PowerDeck running, with an icon in the status bar
+   to bring it back: lit while a deck is connected, grey when not. Starting
+   PowerDeck again does the same. To stop it, use Quit in the icon's menu or in
+   the window's Deck menu.
+
+   Still to come: pressing keys and typing text, which imported buttons keep but
+   cannot do yet; macrosets; DBus for other programs to use.
 
    Supported: Original, Original V2, MK.2, Mini, XL, Neo (keys only, not its
    info screen), + (keys, dials and touch events, not drawing on the strip) and
@@ -59,6 +63,15 @@
    sudo udevadm control --reload-rules; and sudo udevadm trigger
    #+end_src
 
+** Installing
+   #+begin_src fish
+   ./install.sh            # again after each update
+   ./install.sh --remove
+   #+end_src
+
+   This puts PowerDeck in =~/.local/bin= and in your launcher, and has systemd
+   start it in the background when you log in.
+
 ** Trying it
    Only one program should drive a deck at a time, so quit streamdeck-ui first.
 
@@ -72,6 +85,9 @@
    cabal run powerdeck -- play --brightness 60 0=spin.webp 1=icon.png
    cabal run powerdeck -- inspect spin.webp    # a file, without a deck
    #+end_src
+
+   If =doctor= says the deck refuses messages, unplug it and plug it back in.
+   Decks get stuck like that when a program using them is killed outright.
 
    If =doctor= says the deck refuses messages, unplug it and plug it back in.
    Decks get stuck like that when a program using them is killed outright.
@@ -102,6 +118,7 @@
    - =Mirror= :: keeps the old program's settings in step, both ways.
    - =ui/Main.hs= :: the window. It follows the same view as the deck, so either
      can change it and both show it.
+   - =ui/tray.c= :: the icon in the status bar, a StatusNotifierItem.
    - =ui/Gtk.hs= :: the little of GTK 4 that takes, called through its C
      interface. Generated bindings depend on the compiler and on the GTK they
      were generated from. This builds in seconds with any of either.

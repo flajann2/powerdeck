@@ -9,7 +9,7 @@
 -- into Haskell.
 module Gtk where
 
-import Codec.Picture (Image (..), PixelRGB8 (..))
+import Codec.Picture (Image (..), PixelRGB8 (..), PixelRGBA8)
 import Control.Monad
 import Data.ByteString qualified as B
 import Data.Text (Text)
@@ -24,6 +24,19 @@ type Object = Ptr ()
 
 foreign import ccall safe "gtk_application_new" c_application :: CString -> CInt -> IO Object
 foreign import ccall safe "g_application_run" c_run :: Object -> CInt -> Ptr () -> IO CInt
+foreign import ccall safe "g_application_register" c_register :: Object -> Ptr () -> Ptr () -> IO CInt
+foreign import ccall safe "g_application_get_is_remote" c_isRemote :: Object -> IO CInt
+foreign import ccall safe "g_application_activate" c_activate :: Object -> IO ()
+foreign import ccall safe "g_application_hold" c_hold :: Object -> IO ()
+foreign import ccall safe "g_application_get_dbus_connection" c_dbus :: Object -> IO Object
+foreign import ccall safe "ui_flush" c_flush :: Object -> IO ()
+foreign import ccall safe "ui_notify" c_notify :: Object -> CString -> CString -> IO ()
+foreign import ccall safe "tray_start" c_trayStart :: Object -> FunPtr (CInt -> IO ()) -> IO ()
+foreign import ccall safe "tray_look" c_trayLook :: CString -> Ptr Word8 -> Ptr CInt -> CInt -> IO ()
+foreign import ccall safe "tray_shown" c_trayShown :: IO CInt
+foreign import ccall safe "gtk_widget_get_visible" c_isVisible :: Object -> IO CInt
+foreign import ccall "wrapper" callChosen :: (CInt -> IO ()) -> IO (FunPtr (CInt -> IO ()))
+foreign import ccall "wrapper" callClose :: (Object -> Ptr () -> IO CInt) -> IO (FunPtr (Object -> Ptr () -> IO CInt))
 foreign import ccall safe "g_application_quit" quit :: Object -> IO ()
 foreign import ccall safe "gtk_application_window_new" applicationWindow :: Object -> IO Object
 foreign import ccall safe "gtk_application_get_active_window" activeWindow :: Object -> IO Object
@@ -166,16 +179,50 @@ on object signal act = string signal $ \s -> c_connect object s =<< call2 (\_ _ 
 on1 :: Object -> String -> (Ptr () -> IO ()) -> IO ()
 on1 object signal act = string signal $ \s -> c_connect object s =<< call3 (\_ x _ -> act x)
 
-every :: Int -> IO () -> IO ()
-every ms act = c_every (fromIntegral ms) =<< callTick (\_ -> 1 <$ act)
+-- | Again and again, for as long as it says so.
+every :: Int -> IO Bool -> IO ()
+every ms act = c_every (fromIntegral ms) =<< callTick (\_ -> flag <$> act)
 
 -- Widgets ---------------------------------------------------------------------
 
-runApplication :: String -> (Object -> IO ()) -> IO Int
-runApplication name activate = do
+-- | Runs as the only one of its name. If another already does, it is asked to
+-- show itself, unless told not to, and this one is done without having started.
+runApplication :: String -> Bool -> (Object -> IO ()) -> (Object -> IO ()) -> (IO Int -> IO Int) -> IO Int
+runApplication name ask startup activate around = do
   app <- string name (`c_application` 0)
-  on app "activate" (activate app)
-  fromIntegral <$> c_run app 0 nullPtr
+  _ <- c_register app nullPtr nullPtr
+  remote <- c_isRemote app
+  if remote /= 0 then 0 <$ when ask (c_activate app >> c_flush app) else do
+    c_hold app                     -- closing the window is not the end
+    startup app
+    on app "activate" (activate app)
+    around (fromIntegral <$> c_run app 0 nullPtr)
+
+-- | The connection to the rest of the desktop. Null if there is none.
+desktopBus :: Object -> IO Object
+desktopBus = c_dbus
+
+notify :: Object -> Text -> Text -> IO ()
+notify app title body = with' title $ \t -> with' body $ \b -> c_notify app t b
+
+-- | Puts the icon in the status bar. 1 means it was asked to open, 2 to quit.
+startTray :: Object -> (Int -> IO ()) -> IO ()
+startTray bus act = c_trayStart bus =<< callChosen (act . fromIntegral)
+
+trayLook :: Text -> [Image PixelRGBA8] -> IO ()
+trayLook tip images = with' tip $ \t -> V.unsafeWith (V.concat (map imageData images)) $ \p ->
+  withArray (map (fromIntegral . imageWidth) images) $ \sides ->
+    c_trayLook t p sides (fromIntegral (length images))
+
+trayShown :: IO Bool
+trayShown = (/= 0) <$> c_trayShown
+
+-- | Asked to close, it only hides, and the action runs.
+hidesOnClose :: Object -> IO () -> IO ()
+hidesOnClose w act = string "close-request" $ \s -> c_connect w s =<< callClose (\_ _ -> 1 <$ (visible w False >> act))
+
+isVisible :: Object -> IO Bool
+isVisible = fmap (/= 0) . c_isVisible
 
 windowTitle :: Object -> Text -> IO ()
 windowTitle w t = with' t (c_title w)

@@ -67,6 +67,23 @@ What is sent to each is tested against what the Python library sends. Studio and
 
 ## Installing
 
+### On Arch, from the AUR
+
+`powerdeck` builds it from source, and `powerdeck-bin` installs it already built.
+
+```
+aura -A powerdeck             # or: aura -A powerdeck-bin
+systemctl --user enable --now powerdeck.service
+```
+
+The second line starts it now, and in the background each time you log in. If your session does not tell systemd when it starts, have your compositor start it instead. In Hyprland: `exec-once = systemctl --user start powerdeck`
+
+Both packages bring hidapi with them, and the udev rule that lets you open the deck without root, so there is nothing else to set up. If the deck was plugged in before you installed, unplug it and plug it back in once.
+
+Only one program can use a deck at a time, so quit streamdeck-ui first, and stop it from starting by itself.
+
+### From source
+
 It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC.
 
 ```

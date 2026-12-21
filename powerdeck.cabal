@@ -46,13 +46,22 @@ common shared
   default-extensions: LambdaCase, DerivingStrategies
   ghc-options:        -Wall -Wcompat
   build-depends:      base >=4.16 && <5
-                    , bytestring >=0.11 && <0.13
-                    , containers >=0.6 && <0.9
-
+                        , JuicyPixels >= 3.3.10 && < 3.4
+                        , aeson >=2 && <2.4
+                        , async >=2.2 && <2.3
+                        , bytestring >=0.11 && <0.13
+                        , containers >=0.6 && <0.9
+                        , directory >=1.3 && <1.4
+                        , filepath >=1.4 && <1.6
+                        , process >=1.6 && <1.7
+                        , stm >=2.5 && <2.6
+                        , text >=2.0 && <2.2
+                        , unix >=2.7 && <2.9
+                        , vector >=0.12 && <0.14
 library
   import:            shared
   hs-source-dirs:    src
-  ghc-options:       -O2
+  -- ghc-options:       -O2
   exposed-modules:   PowerDeck
                      PowerDeck.Command
                      PowerDeck.Daemon
@@ -71,16 +80,6 @@ library
                      PowerDeck.Settings
                      PowerDeck.Station
                      PowerDeck.Transport
-  build-depends:     JuicyPixels >=3.3 && <3.4
-                   , aeson >=2 && <2.4
-                   , async >=2.2 && <2.3
-                   , directory >=1.3 && <1.4
-                   , filepath >=1.4 && <1.6
-                   , process >=1.6 && <1.7
-                   , stm >=2.5 && <2.6
-                   , text >=2.0 && <2.2
-                   , unix >=2.7 && <2.9
-                   , vector >=0.12 && <0.14
   -- What GCC 14 refuses by default, older compilers should refuse too.
   cc-options:        -Wall -Werror=implicit-function-declaration -Werror=int-conversion
   c-sources:         cbits/cairo_shim.c, cbits/webp_shim.c
@@ -95,7 +94,7 @@ executable powerdeck
   hs-source-dirs: app
   main-is:        Main.hs
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N4 -A4m"
-  build-depends:  powerdeck, JuicyPixels, directory, filepath, stm, text
+  build-depends:  powerdeck
 
 -- The window. It calls GTK's C interface itself, see ui/Gtk.hs.
 executable powerdeck-ui
@@ -108,7 +107,7 @@ executable powerdeck-ui
   c-sources:         ui/tray.c, ui/ui_shim.c
   include-dirs:      ui
   pkgconfig-depends: gtk4 >=4.12
-  build-depends:     powerdeck, JuicyPixels, async, filepath, stm, text, unix, vector
+  build-depends:     powerdeck
 
 test-suite spec
   import:         shared
@@ -116,4 +115,4 @@ test-suite spec
   hs-source-dirs: test
   main-is:        Spec.hs
   ghc-options:    -threaded
-  build-depends:  powerdeck, JuicyPixels, aeson, async, directory, hspec, process, unix, stm, text
+  build-depends:  powerdeck, hspec

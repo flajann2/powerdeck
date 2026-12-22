@@ -77,6 +77,7 @@ README_MD     := .github/README.md
         changelog sdist upload-candidate publish docs-candidate docs-publish \
         aur-prepare aur-check aur-test aur-publish release tag-check \
         bin-tarball bin-upload aur-bin-prepare aur-bin-test aur-bin-publish \
+        packages \
         flatpak flatpak-run flatpak-remove metainfo-check \
         flatpak-manifest flatpak-sources flathub-build flatpak-lint flathub \
         clean clean-aur distclean
@@ -290,6 +291,37 @@ aur-bin-publish: aur-bin-prepare ## Commit and push powerdeck-bin to the AUR (as
 	@printf "Push $(PKG_NAME)-bin $(VERSION)-$(BIN_PKGREL) to the AUR? [y/N] "; \
 	  read ans; [ "$$ans" = "y" ] || { echo "Aborted."; exit 1; }
 	cd $(AUR_BIN_DEST) && git commit -m "Update to $(VERSION)-$(BIN_PKGREL)" && git push
+
+# -------------------------------------------------------- .deb and .rpm ------
+# GitHub makes these when a release is published, on Ubuntu 24.04: see
+# .github/workflows/packages.yml. Built on Arch they would run nowhere older, so
+# this refuses if the programs need a newer glibc than Ubuntu 24.04 has.
+
+LINUX_ROOT := dist/linux
+GLIBC_MAX  := 2.39
+
+packages: ## Make the .deb and .rpm (needs nfpm, and Ubuntu 24.04)
+	cabal build exe:$(CLI_NAME) exe:$(EXE_NAME) -j$(JOBS) --ghc-options='-optl-Wl,-z,relro,-z,now -optl-Wl,--as-needed'
+	rm -rf $(LINUX_ROOT)
+	@set -e; for exe in $(CLI_NAME) $(EXE_NAME); do \
+	  bin="$$(cabal list-bin "exe:$$exe" --ghc-options='-optl-Wl,-z,relro,-z,now -optl-Wl,--as-needed')"; \
+	  install -Dm755 "$$bin" "$(LINUX_ROOT)/usr/bin/$$exe"; \
+	  strip "$(LINUX_ROOT)/usr/bin/$$exe"; \
+	  needs="$$(objdump -T "$(LINUX_ROOT)/usr/bin/$$exe" | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -V | tail -1)"; \
+	  echo "$$exe needs glibc $$needs"; \
+	  test "$$(printf '%s\n' "$$needs" $(GLIBC_MAX) | sort -V | tail -1)" = $(GLIBC_MAX) || \
+	    { echo "That is newer than $(GLIBC_MAX): build on Ubuntu 24.04, as GitHub does."; exit 1; }; \
+	done
+	install -Dm644 packaging/$(FLATPAK_ID).desktop -t $(LINUX_ROOT)/usr/share/applications
+	install -Dm644 packaging/$(FLATPAK_ID).svg -t $(LINUX_ROOT)/usr/share/icons/hicolor/scalable/apps
+	install -Dm644 $(FLATPAK_META) -t $(LINUX_ROOT)/usr/share/metainfo
+	install -Dm644 packaging/70-powerdeck.rules -t $(LINUX_ROOT)/usr/lib/udev/rules.d
+	install -Dm644 packaging/powerdeck.service -t $(LINUX_ROOT)/usr/lib/systemd/user
+	sed -i 's|^ExecStart=.*/powerdeck-ui|ExecStart=/usr/bin/powerdeck-ui|' $(LINUX_ROOT)/usr/lib/systemd/user/powerdeck.service
+	install -Dm644 README.org -t $(LINUX_ROOT)/usr/share/doc/$(PKG_NAME)
+	install -Dm644 LICENSE $(LINUX_ROOT)/usr/share/doc/$(PKG_NAME)/copyright
+	VERSION=$(VERSION) nfpm package --config packaging/linux/nfpm.yaml --packager deb --target dist/
+	VERSION=$(VERSION) nfpm package --config packaging/linux/nfpm.yaml --packager rpm --target dist/
 
 # ------------------------------------------------------------- flatpak -------
 # For your own computer. Needs flatpak 1.16 or later, and flatpak-builder.

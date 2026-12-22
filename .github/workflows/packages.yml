@@ -1,0 +1,92 @@
+name: Packages
+
+# Makes the .deb and .rpm, tries them on what they are for, and puts them on a
+# release when one is published (`make bin-upload` publishes it).
+on:
+  release:
+    types: [published]
+  push:
+    paths:
+      - packaging/linux/**
+      - .github/workflows/packages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # On the oldest distribution they are for: they run on newer ones, not older.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GHC: 9.14.1
+      NFPM: 2.49.2
+      NFPM_SHA256: e0bdebb4da741c4aa36a807543769fef350f0c9c444e4838b57477162af75456
+    steps:
+      - uses: actions/checkout@v5
+      - name: The release is for this version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(make -s version)"
+      - name: Install libraries and nfpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libhidapi-dev libwebp-dev librsvg2-dev \
+            libpango1.0-dev libfreetype-dev libfontconfig-dev libgmp-dev
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/nfpm_${NFPM}_amd64.deb" -o /tmp/nfpm.deb
+          echo "$NFPM_SHA256  /tmp/nfpm.deb" | sha256sum -c
+          sudo dpkg -i /tmp/nfpm.deb
+      - name: Install GHC
+        run: |
+          ghcup install ghc "$GHC" --set
+          cabal update
+      - name: Build
+        run: make packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest", "opensuse/tumbleweed:latest"]
+    name: Try on ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - name: Tools for the checkout
+        if: startsWith(matrix.image, 'opensuse')
+        run: zypper -n install tar gzip
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Install, use and remove it
+        run: sh packaging/linux/try.sh packages
+
+  publish:
+    if: github.event_name == 'release'
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Put them on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" packages/*.deb packages/*.rpm -R "$GITHUB_REPOSITORY"

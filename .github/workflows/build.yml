@@ -1,45 +1,17 @@
-name: Flatpak scratch test
+name: Tool scratch test
 on: push
 permissions: {contents: read}
 jobs:
-  flatpak:
-    runs-on: ubuntu-latest
-    container: {image: "archlinux:latest", options: --privileged}
-    timeout-minutes: 90
-    steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git flatpak flatpak-builder appstream dbus xorg-server-xvfb procps-ng
-      - uses: actions/checkout@v5
-      - name: build
-        run: |
-          set -o pipefail
-          dbus-run-session -- make flatpak 2>&1 | tee /tmp/log || { tail -c 3500 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::error::/'; exit 1; }
-      - name: try
-        run: |
-          cat > /tmp/t.sh <<'S'
-          set -x
-          A=de.atomlogik.PowerDeck
-          flatpak info --user $A | grep -iE 'size|runtime'
-          flatpak run --command=powerdeck $A list
-          flatpak run --command=powerdeck $A inspect "$PWD/test/fixtures/moving.webp"
-          flatpak run --command=powerdeck $A pages --settings "$PWD/test/fixtures/settings-v2.json" | head -5
-          flatpak run --command=sh $A -c 'ls /app /app/lib /app/bin; ldd /app/bin/powerdeck-ui | grep "not found"; touch ~/w && echo home-ok; flatpak-spawn --host echo host-ok; ls /dev/bus/usb'
-          export DISPLAY=:9; Xvfb :9 -screen 0 1280x800x24 & sleep 2
-          timeout 12 flatpak run --env=GSK_RENDERER=cairo --env=GDK_BACKEND=x11 $A; echo "ui exit $? (124 = still open)"
-          S
-          dbus-run-session -- bash /tmp/t.sh > /tmp/log 2>&1; cat /tmp/log
-          tail -c 3500 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'
   tool:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: |
           set +e
-          (ghc --version; cabal --version; cabal update; cabal install cabal-flatpak) > /tmp/log 2>&1
+          say() { split -b 3600 "$1" /tmp/part.; for p in /tmp/part.*; do sed 's/%/%25/g' $p | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'; echo; done; rm /tmp/part.*; }
+          cd /tmp; cabal update >/dev/null 2>&1; cabal install cabal-flatpak > /tmp/i 2>&1; tail -3 /tmp/i > /tmp/log
           export PATH="$HOME/.local/bin:$HOME/.cabal/bin:$PATH"
-          (cabal-flatpak --help; cabal get cabal-flatpak --destdir=/tmp; ls /tmp/cabal-flatpak-*) >> /tmp/log 2>&1
-          # The tool's own example, only to exercise the make target
-          sudo apt-get install -y -q libhidapi-dev libwebp-dev librsvg2-dev libpango1.0-dev libgtk-4-dev >/dev/null 2>&1
-          cp /tmp/cabal-flatpak-*/flatpak.cabal.json packaging/flatpak/
-          make flathub-manifest > /tmp/mk 2>&1; echo "make exit $?" >> /tmp/mk
-          (tail -c 1500 /tmp/mk; head -c 500 packaging/flatpak/de.atomlogik.PowerDeck.json) >> /tmp/log 2>&1
-          tail -c 3800 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'
+          (cabal-flatpak --help; cabal-flatpak generate --help) >> /tmp/log 2>&1
+          cabal get cabal-flatpak --destdir=/tmp >/dev/null 2>&1
+          say /tmp/log
+          (cat cabal-flatpak-1.0.0/CHANGELOG.md | head -60; cat cabal-flatpak-1.0.0/README.md) > /tmp/r; say /tmp/r

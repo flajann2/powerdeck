@@ -7,9 +7,10 @@ jobs:
     container: {image: "archlinux:latest", options: --privileged}
     steps:
       - run: |
+          set +e; exec 2>&1
           pacman -Syu --noconfirm --needed flatpak dbus sudo >/dev/null 2>&1
           useradd -m fred; echo '{"old":1}' > /home/fred/.streamdeck_ui.json; chown fred /home/fred/.streamdeck_ui.json
-          mkdir /development; echo pic > /development/p; mkdir -p /dev/bus/usb/001; mknod -m 666 /dev/bus/usb/001/001 c 1 3
+          mkdir /development; echo pic > /development/p; mkdir -p /dev/bus/usb/001; [ -e /dev/bus/usb/001/001 ] || mknod -m 666 /dev/bus/usb/001/001 c 1 3
           flatpak remote-add flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install -y flathub org.gnome.Platform//50 >/dev/null 2>&1
           cat > /tmp/t.sh <<'S'

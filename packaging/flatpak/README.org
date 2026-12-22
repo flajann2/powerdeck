@@ -1,10 +1,30 @@
-#+TITLE: Getting PowerDeck onto Flathub
+#+TITLE: PowerDeck as a Flatpak
 
-* What is missing
+* For your own computer
+  =make flatpak= builds =personal.yaml= and installs it for you alone. It needs
+  Flatpak 1.16 or later and flatpak-builder. The first build downloads a compiler
+  and builds every library, so it takes a while and several gigabytes. Later ones
+  only rebuild PowerDeck. =make flatpak-remove= undoes it.
+
+  + The udev rule has to be on the host. The AUR packages and streamdeck-ui bring
+    one, and the README says how to add it otherwise.
+  + Quit any other PowerDeck first, and stop its service: they count as the same
+    program, and only one can use the deck.
+  + It has its own settings, in =~/.var/app/de.atomlogik.PowerDeck/=, and starts
+    from =~/.streamdeck_ui.json= like any new installation.
+  + To start it at login, in Hyprland:
+    =exec-once = flatpak run de.atomlogik.PowerDeck --background=
+
+  =personal.yaml= was written by Claude, so it must not be sent to Flathub or
+  copied from for the manifest that is. The rest of this file is about that one.
+
+* What is missing for Flathub
   The manifest, =de.atomlogik.PowerDeck.yaml=. Flathub's [[https://docs.flathub.org/docs/for-app-authors/requirements][rules]] say that a manifest
   must not contain AI-generated or AI-assisted content, and that disclosing it
   does not make it allowed. Much of PowerDeck was written with Claude, so the
-  manifest is left for a person to write from scratch.
+  manifest is left for a person to write from scratch. =cabal-flatpak generate
+  --manifest= makes a stub to start from, without AI. Its ID has to be changed to
+  =de.atomlogik.PowerDeck=. Whether Flathub is happy with a stub is theirs to say.
 
   The rest may be submitted, if it is disclosed, and is then up to the reviewer.
 

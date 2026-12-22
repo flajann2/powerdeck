@@ -74,7 +74,8 @@ modules:
       build-args: [--share=network]
     build-commands:
       - cabal update
-      - cabal build exe:powerdeck exe:powerdeck-ui --only-dependencies
+      # The programs need no packages that the library does not.
+      - cabal build lib:powerdeck --only-dependencies
     sources:
       - type: file
         path: ../../powerdeck.cabal

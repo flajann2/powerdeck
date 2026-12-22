@@ -28,18 +28,3 @@ jobs:
           S
           dbus-run-session -- bash /tmp/t.sh > /tmp/log 2>&1; cat /tmp/log
           tail -c 3500 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'
-  tool:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: |
-          set +e
-          (ghc --version; cabal --version; cabal update; cabal install cabal-flatpak) > /tmp/log 2>&1
-          export PATH="$HOME/.local/bin:$HOME/.cabal/bin:$PATH"
-          (cabal-flatpak --help; cabal get cabal-flatpak --destdir=/tmp; ls /tmp/cabal-flatpak-*) >> /tmp/log 2>&1
-          # The tool's own example, only to exercise the make target
-          sudo apt-get install -y -q libhidapi-dev libwebp-dev librsvg2-dev libpango1.0-dev libgtk-4-dev >/dev/null 2>&1
-          cp /tmp/cabal-flatpak-*/flatpak.cabal.json packaging/flatpak/
-          make flathub-manifest > /tmp/mk 2>&1; echo "make exit $?" >> /tmp/mk
-          (tail -c 1500 /tmp/mk; head -c 500 packaging/flatpak/de.atomlogik.PowerDeck.json) >> /tmp/log 2>&1
-          tail -c 3800 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'

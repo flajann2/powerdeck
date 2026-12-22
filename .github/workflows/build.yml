@@ -1,105 +1,45 @@
-name: Build
-
-on:
-  push:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
+name: Flatpak scratch test
+on: push
+permissions: {contents: read}
 jobs:
-  # What PowerDeck is written for: Arch as it is today, and a current GHC.
-  arch:
-    name: Arch, GHC 9.14.1
+  flatpak:
     runs-on: ubuntu-latest
-    container: archlinux:latest
-    timeout-minutes: 45
-    env:
-      LANG: C.UTF-8
-      GHC: 9.14.1
+    container: {image: "archlinux:latest", options: --privileged}
+    timeout-minutes: 90
     steps:
-      - name: Install libraries
-        run: |
-          pacman -Syu --noconfirm --needed base-devel git curl tar gmp ncurses \
-            gtk4 hidapi libwebp librsvg pango ttf-liberation \
-            xorg-server-xvfb dbus adwaita-icon-theme procps-ng
+      - run: pacman -Syu --noconfirm --needed base-devel git flatpak flatpak-builder appstream dbus xorg-server-xvfb procps-ng
       - uses: actions/checkout@v5
-      - name: Install GHC and cabal
+      - name: build
         run: |
-          curl -fsSL https://downloads.haskell.org/~ghcup/x86_64-linux-ghcup -o /usr/local/bin/ghcup
-          chmod +x /usr/local/bin/ghcup
-          ghcup install ghc "$GHC" --set
-          ghcup install cabal latest --set
-          echo "$HOME/.ghcup/bin" >> "$GITHUB_PATH"
-      - name: Plan
+          set -o pipefail
+          dbus-run-session -- make flatpak 2>&1 | tee /tmp/log || { tail -c 3500 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::error::/'; exit 1; }
+      - name: try
         run: |
-          cabal update
-          cabal build all --enable-tests --dry-run
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cabal/store
-            ~/.local/state/cabal/store
-          key: arch-${{ env.GHC }}-${{ hashFiles('dist-newstyle/cache/plan.json') }}
-          restore-keys: arch-${{ env.GHC }}-
-      - name: Build
-        run: cabal build all --enable-tests
-      - name: Test
-        run: cabal test --enable-tests --test-show-details=direct
-      - name: Open the window
-        run: |
-          export XDG_CONFIG_HOME="$PWD/dist-newstyle/config" STREAMDECK_UI_CONFIG="$PWD/test/fixtures/settings-v2.json"
-          export GSK_RENDERER=cairo GDK_BACKEND=x11 DISPLAY=:9
-          Xvfb :9 -screen 0 1280x800x24 & sleep 2
-          ui="$(cabal list-bin exe:powerdeck-ui --enable-tests)"
-          for how in "" --background; do
-            dbus-run-session -- sh -c '"$1" $2 & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui" "$how"
-          done
-
-  # The AUR package, from this commit rather than a release.
-  aur:
-    name: AUR package
+          cat > /tmp/t.sh <<'S'
+          set -x
+          A=de.atomlogik.PowerDeck
+          flatpak info --user $A | grep -iE 'size|runtime'
+          flatpak run --command=powerdeck $A list
+          flatpak run --command=powerdeck $A inspect "$PWD/test/fixtures/moving.webp"
+          flatpak run --command=powerdeck $A pages --settings "$PWD/test/fixtures/settings-v2.json" | head -5
+          flatpak run --command=sh $A -c 'ls /app /app/lib /app/bin; ldd /app/bin/powerdeck-ui | grep "not found"; touch ~/w && echo home-ok; flatpak-spawn --host echo host-ok; ls /dev/bus/usb'
+          export DISPLAY=:9; Xvfb :9 -screen 0 1280x800x24 & sleep 2
+          timeout 12 flatpak run --env=GSK_RENDERER=cairo --env=GDK_BACKEND=x11 $A; echo "ui exit $? (124 = still open)"
+          S
+          dbus-run-session -- bash /tmp/t.sh > /tmp/log 2>&1; cat /tmp/log
+          tail -c 3500 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'
+  tool:
     runs-on: ubuntu-latest
-    container: archlinux:latest
-    timeout-minutes: 45
     steps:
-      - name: Install tools
-        run: pacman -Syu --noconfirm --needed base-devel git namcap sudo desktop-file-utils appstream
       - uses: actions/checkout@v5
-      - name: Build and install the package
-        run: |
-          useradd -m builder
-          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
-          git config --global --add safe.directory "$PWD"
-          make dist metainfo-check
-          mkdir /tmp/pkg
-          cp packaging/aur/powerdeck/PKGBUILD dist/*.tar.gz /tmp/pkg/
-          chown -R builder /tmp/pkg
-          cd /tmp/pkg
-          sudo -u builder makepkg -si --noconfirm --skipchecksums
-          sudo -u builder makepkg --printsrcinfo
-          namcap PKGBUILD *.pkg.tar.zst
-      - name: Try what it installed
-        run: |
-          pacman -Ql powerdeck
-          grep ExecStart /usr/lib/systemd/user/powerdeck.service
-          powerdeck pages --settings test/fixtures/settings-v2.json
-          powerdeck inspect test/fixtures/moving.webp
-      - name: Build and install powerdeck-bin from it
-        run: |
-          make bin-tarball BIN_PKG="$(ls /tmp/pkg/powerdeck-[0-9]*.pkg.tar.zst)"
-          mkdir /tmp/bin
-          cp packaging/aur/powerdeck-bin/PKGBUILD dist/*-linux-x86_64.tar.gz /tmp/bin/
-          chown -R builder /tmp/bin
-          pacman -Ql powerdeck | cut -d' ' -f2 | sort > /tmp/source-files
-          cd /tmp/bin
-          sudo -u builder makepkg -s --noconfirm --skipchecksums
-          namcap PKGBUILD *.pkg.tar.zst
-          pacman -R --noconfirm powerdeck
-          pacman -U --noconfirm *.pkg.tar.zst
-          pacman -Ql powerdeck-bin | cut -d' ' -f2 | sort | diff /tmp/source-files - || true
-          powerdeck inspect "$GITHUB_WORKSPACE/test/fixtures/moving.webp"
+      - run: |
+          set +e
+          (ghc --version; cabal --version; cabal update; cabal install cabal-flatpak) > /tmp/log 2>&1
+          export PATH="$HOME/.local/bin:$HOME/.cabal/bin:$PATH"
+          (cabal-flatpak --help; cabal get cabal-flatpak --destdir=/tmp; ls /tmp/cabal-flatpak-*) >> /tmp/log 2>&1
+          # The tool's own example, only to exercise the make target
+          sudo apt-get install -y -q libhidapi-dev libwebp-dev librsvg2-dev libpango1.0-dev libgtk-4-dev >/dev/null 2>&1
+          cp /tmp/cabal-flatpak-*/flatpak.cabal.json packaging/flatpak/
+          make flathub-manifest > /tmp/mk 2>&1; echo "make exit $?" >> /tmp/mk
+          (tail -c 1500 /tmp/mk; head -c 500 packaging/flatpak/de.atomlogik.PowerDeck.json) >> /tmp/log 2>&1
+          tail -c 3800 /tmp/log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'

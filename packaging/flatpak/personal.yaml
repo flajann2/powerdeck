@@ -1,0 +1,98 @@
+# PowerDeck as a Flatpak for your own computer: `make flatpak`.
+#
+# Written by Claude. NOT for Flathub, which accepts no AI-written or AI-assisted
+# manifests: do not submit it, or copy from it into the one that goes there.
+# README.org here says how that one is made. This one also uses the network
+# while building, which Flathub does not allow.
+id: de.atomlogik.PowerDeck
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: powerdeck-ui
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The deck. Needs Flatpak 1.16. The udev rule still has to be on the host.
+  - --device=usb
+  # Commands on keys run on the host, so this is hardly a sandbox.
+  - --talk-name=org.freedesktop.Flatpak
+  # The icon in the status bar
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Pictures, wherever they are, and ~/.streamdeck_ui.json, which is replaced
+  # rather than written to, so access to the file alone would not do.
+  - --filesystem=host:ro
+  - --filesystem=home
+
+# Splitting debug information out of all of GHC takes long and is of no use.
+build-options:
+  no-debuginfo: true
+  prepend-path: /app/toolchain/.ghcup/bin
+  env:
+    GHCUP_INSTALL_BASE_PREFIX: /app/toolchain
+    CABAL_DIR: /app/toolchain/cabal
+    LANG: C.UTF-8
+
+cleanup:
+  - /toolchain
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+
+modules:
+  - name: hidapi
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DHIDAPI_WITH_LIBUSB=ON
+      - -DHIDAPI_WITH_HIDRAW=OFF
+    sources:
+      - type: git
+        url: https://github.com/libusb/hidapi.git
+        tag: hidapi-0.15.0
+        commit: d6b2a974608dec3b76fb1e36c189f22b9cf3650c
+
+  # A module each for the compiler and the libraries, so that they are kept
+  # when only PowerDeck itself has changed.
+  - name: ghc
+    buildsystem: simple
+    build-options:
+      build-args: [--share=network]
+    build-commands:
+      - mkdir -p /app/toolchain
+      - curl -fsSL https://downloads.haskell.org/~ghcup/x86_64-linux-ghcup -o ghcup
+      - chmod +x ghcup
+      - ./ghcup install ghc 9.14.1 --set
+      - ./ghcup install cabal latest --set
+      - rm -rf /app/toolchain/.ghcup/cache /app/toolchain/.ghcup/tmp
+
+  - name: haskell-libraries
+    buildsystem: simple
+    build-options:
+      build-args: [--share=network]
+    build-commands:
+      - cabal update
+      - cabal build exe:powerdeck exe:powerdeck-ui --only-dependencies
+    sources:
+      - type: file
+        path: ../../powerdeck.cabal
+
+  - name: powerdeck
+    buildsystem: simple
+    build-commands:
+      - cabal build --offline exe:powerdeck exe:powerdeck-ui
+      - |
+        for exe in powerdeck powerdeck-ui; do
+          install -Dm755 "$(cabal list-bin --offline exe:$exe)" /app/bin/$exe
+          strip /app/bin/$exe
+        done
+      - install -Dm644 packaging/$FLATPAK_ID.desktop -t /app/share/applications
+      - install -Dm644 packaging/$FLATPAK_ID.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 packaging/$FLATPAK_ID.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE -t /app/share/licenses/$FLATPAK_ID
+    sources:
+      - type: dir
+        path: ../..
+        skip: [.git, .jj, .flatpak-builder, build-flatpak, dist, dist-newstyle]

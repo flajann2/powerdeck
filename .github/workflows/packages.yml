@@ -43,7 +43,11 @@ jobs:
           ghcup install ghc "$GHC" --set
           cabal update
       - name: Build
-        run: make packages
+        shell: bash
+        run: |
+          set -o pipefail
+          make packages 2>&1 | tee /tmp/log || { tail -c 3000 /tmp/log | sed 's/%/%25/g' | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error::/'; exit 1; }
+          grep 'needs glibc' /tmp/log | sed 's/^/::notice::/'
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -72,7 +76,10 @@ jobs:
           name: packages
           path: packages
       - name: Install, use and remove it
-        run: sh packaging/linux/try.sh packages
+        shell: bash
+        run: |
+          set -o pipefail
+          sh packaging/linux/try.sh packages 2>&1 | tee /tmp/log || { tail -c 3000 /tmp/log | sed 's/%/%25/g' | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error::/'; exit 1; }
 
   publish:
     if: github.event_name == 'release'

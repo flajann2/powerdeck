@@ -94,14 +94,22 @@ make install        # again after each update; make uninstall undoes it
 
 This puts PowerDeck in `~/.local/bin` and in your launcher, and has systemd start it in the background when you log in. If your session does not tell systemd when it starts, it says so, and what to do instead.
 
-If the deck cannot be opened, it may need this rule. If streamdeck-ui works for you, you have one already.
-
-```
-sudo cp packaging/70-powerdeck.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules; and sudo udevadm trigger
-```
+Your deck may also need a udev rule, which `make install` does not add: see below.
 
 Only one program can use a deck at a time, so quit streamdeck-ui first, and stop it from starting by itself.
+
+### If the deck cannot be opened
+
+Quit any other Stream Deck program first: only one can use a deck at a time.
+
+Otherwise your system is probably missing the udev rule that lets you open a deck without root. The AUR packages install it. Built from source, you have to add it yourself, unless streamdeck-ui already works for you. The same goes for any Flatpak, because a Flatpak cannot install udev rules. This works in any shell, from any directory:
+
+```
+printf '%s\n' 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", TAG+="uaccess"' 'KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-powerdeck.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Then unplug the deck and plug it back in. The rule is also in `packaging/70-powerdeck.rules`.
 
 ## Using it
 

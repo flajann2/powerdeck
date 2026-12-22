@@ -53,7 +53,9 @@ data HIDError
 instance Exception HIDError where
   displayException = \case
     CannotOpen path why -> "Cannot open the deck at " <> show path <> " (" <> why
-      <> "). Is another Stream Deck program running, or is the udev rule missing?"
+      <> "). If another Stream Deck program is running, quit it. Otherwise your system probably"
+      <> " lacks the udev rule that lets you open the deck. How to add it:"
+      <> " https://github.com/flajann2/powerdeck#if-the-deck-cannot-be-opened"
     Refused what why -> "The deck stopped responding: " <> what <> " failed (" <> why
       <> "). If it is still plugged in, unplug it, wait a moment and plug it back in. Decks can"
       <> " get stuck like this when a program using them is killed."

@@ -24,6 +24,9 @@
   + Libraries: GTK 4.12 or later, Pango, Cairo, fontconfig, librsvg, libwebp with
     libwebpdemux, and hidapi's libusb backend. Check which the runtime has.
   + The deck is a USB device, opened through libusb.
+  + A Flatpak cannot install the udev rule that lets people open the deck, so they
+    have to add it on the host. The README says how, under "If the deck cannot be
+    opened", and PowerDeck links there when opening fails.
   + Commands on keys are the user's own programs. In a sandbox PowerDeck starts
     them with =flatpak-spawn --host=, which needs to talk to
     org.freedesktop.Flatpak. That undoes most of the sandbox, so expect to be

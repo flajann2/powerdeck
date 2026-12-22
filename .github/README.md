@@ -82,6 +82,21 @@ Both packages bring hidapi with them, and the udev rule that lets you open the d
 
 Only one program can use a deck at a time, so quit streamdeck-ui first, and stop it from starting by itself.
 
+### On Debian, Ubuntu, Fedora and openSUSE
+
+Download the `.deb` (Debian 13, Ubuntu 24.04, or later) or the `.rpm` (Fedora, openSUSE Tumbleweed) from the [latest release](https://github.com/flajann2/powerdeck/releases/latest), and open it with your software installer. Or in a terminal:
+
+```
+sudo apt install ./powerdeck_*_amd64.deb       # Debian, Ubuntu
+sudo dnf install ./powerdeck-*.x86_64.rpm      # Fedora
+```
+
+Then start PowerDeck from your launcher. Everything it needs comes with it, the udev rule included. To have it start when you log in:
+
+```
+systemctl --user enable --now powerdeck.service
+```
+
 ### From source
 
 It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC.
@@ -102,7 +117,7 @@ Only one program can use a deck at a time, so quit streamdeck-ui first, and stop
 
 Quit any other Stream Deck program first: only one can use a deck at a time.
 
-Otherwise your system is probably missing the udev rule that lets you open a deck without root. The AUR packages install it. Built from source, you have to add it yourself, unless streamdeck-ui already works for you. The same goes for any Flatpak, because a Flatpak cannot install udev rules. This works in any shell, from any directory:
+Otherwise your system is probably missing the udev rule that lets you open a deck without root. The AUR, `.deb` and `.rpm` packages install it. Built from source, you have to add it yourself, unless streamdeck-ui already works for you. The same goes for any Flatpak, because a Flatpak cannot install udev rules. This works in any shell, from any directory:
 
 ```
 printf '%s\n' 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", TAG+="uaccess"' 'KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-powerdeck.rules

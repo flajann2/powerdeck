@@ -1,0 +1,62 @@
+# The .deb and the .rpm, from the same files. `make packages` fills in VERSION
+# and puts what is installed under dist/linux/.
+name: powerdeck
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: none
+release: "1"
+section: utils
+priority: optional
+maintainer: Fred Mitchell <fred@atomlogik.de>
+description: |
+  Set up and run Elgato Stream Decks
+  Puts pages of buttons on a Stream Deck, with animated keys and a window to
+  set them up in. Brings the udev rule that lets you open the deck.
+homepage: https://github.com/flajann2/powerdeck
+license: MIT
+
+contents:
+  - src: dist/linux/usr/
+    dst: /usr
+
+scripts:
+  postinstall: packaging/linux/reload-udev.sh
+  postremove: packaging/linux/reload-udev.sh
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.39)
+      - libcairo2
+      - libfontconfig1
+      - libfreetype6
+      - libglib2.0-0t64
+      - libgmp10
+      - libgtk-4-1 (>= 4.12)
+      - libhidapi-libusb0
+      - libpango-1.0-0
+      - libpangocairo-1.0-0
+      - libpangoft2-1.0-0
+      - librsvg2-2
+      - libwebp7
+      - libwebpdemux2
+      - hicolor-icon-theme
+  # By library rather than by package, whose names differ between distributions.
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.38)(64bit)
+      - libcairo.so.2()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libgio-2.0.so.0()(64bit)
+      - libgmp.so.10()(64bit)
+      - libgtk-4.so.1()(64bit)
+      - libhidapi-libusb.so.0()(64bit)
+      - libpango-1.0.so.0()(64bit)
+      - libpangocairo-1.0.so.0()(64bit)
+      - libpangoft2-1.0.so.0()(64bit)
+      - librsvg-2.so.2()(64bit)
+      - libwebp.so.7()(64bit)
+      - libwebpdemux.so.2()(64bit)
+      - hicolor-icon-theme

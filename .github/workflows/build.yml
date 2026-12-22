@@ -1,15 +1,20 @@
-name: Sources scratch test
+name: Home scratch test
 on: push
 permissions: {contents: read}
 jobs:
-  sources:
+  home:
     runs-on: ubuntu-latest
+    container: {image: "archlinux:latest", options: --privileged}
     steps:
-      - uses: actions/checkout@v5
       - run: |
-          set +e
-          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q libhidapi-dev libwebp-dev librsvg2-dev libpango1.0-dev libgtk-4-dev libfreetype-dev >/dev/null 2>&1
-          cabal update >/dev/null 2>&1; (cd /tmp && cabal install cabal-flatpak >/dev/null 2>&1)
-          export PATH="$HOME/.local/bin:$PATH"
-          make flatpak-sources > /tmp/l 2>&1; echo "exit $?" >> /tmp/l; ls -la packaging/flatpak >> /tmp/l; grep -c 'name:' packaging/flatpak/haskell-sources.yaml >> /tmp/l
+          pacman -Syu --noconfirm --needed flatpak dbus sudo >/dev/null 2>&1
+          useradd -m fred; echo '{"old":1}' > /home/fred/.streamdeck_ui.json; chown fred /home/fred/.streamdeck_ui.json
+          mkdir /development; echo pic > /development/p; mkdir -p /dev/bus/usb/001; mknod -m 666 /dev/bus/usb/001/001 c 1 3
+          flatpak remote-add flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y flathub org.gnome.Platform//50 >/dev/null 2>&1
+          cat > /tmp/t.sh <<'S'
+          cd; flatpak run --filesystem=host:ro --filesystem=home --device=dri --device=usb --command=sh org.gnome.Platform//50 -c 'cd; echo "{}" > .streamdeck_ui.json.new && mv .streamdeck_ui.json.new .streamdeck_ui.json && echo rename-ok; cat /development/p; touch /development/x || echo dev-readonly; ls /dev/bus/usb/001'
+          cat ~/.streamdeck_ui.json
+          S
+          sudo -iu fred dbus-run-session -- bash /tmp/t.sh > /tmp/l 2>&1 || true
           tail -c 2500 /tmp/l | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | sed 's/^/::notice::/'

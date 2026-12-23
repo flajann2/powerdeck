@@ -63,6 +63,7 @@ library
   hs-source-dirs:    src
   -- ghc-options:       -O2
   exposed-modules:   PowerDeck
+                     PowerDeck.Autostart
                      PowerDeck.Command
                      PowerDeck.Daemon
                      PowerDeck.Deck

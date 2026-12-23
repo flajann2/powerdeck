@@ -8,7 +8,7 @@ version_schema: none
 release: "1"
 section: utils
 priority: optional
-maintainer: Fred Mitchell <fred@atomlogik.de>
+maintainer: Fred Mitchell <fred.mitchell@atomlogik.de>
 description: |
   Set up and run Elgato Stream Decks
   Puts pages of buttons on a Stream Deck, with animated keys and a window to

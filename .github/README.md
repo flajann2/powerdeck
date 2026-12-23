@@ -38,6 +38,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 ### Behind it
 
 - **Runs in the background**: close the window and the deck carries on. An icon in the status bar brings it back, lit while a deck is connected. It works in any bar with a StatusNotifierItem tray: Waybar, KDE, Xfce and most others.
+- **Starts when you log in**, if you switch that on in the Deck menu.
 - **Unplug and replug** the deck whenever you like.
 - **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
 - **Settings you can read**: one JSON file, saved as you go.
@@ -76,7 +77,7 @@ aura -A powerdeck             # or: aura -A powerdeck-bin
 systemctl --user enable --now powerdeck.service
 ```
 
-The second line starts it now, and in the background each time you log in. If your session does not tell systemd when it starts, have your compositor start it instead. In Hyprland: `exec-once = systemctl --user start powerdeck`
+The second line starts it now, and in the background each time you log in. "Start when I log in", in the Deck menu, does that too, and turns either off. If your session does not tell systemd when it starts, have your compositor start it instead. In Hyprland: `exec-once = systemctl --user start powerdeck`
 
 Both packages bring hidapi with them, and the udev rule that lets you open the deck without root, so there is nothing else to set up. If the deck was plugged in before you installed, unplug it and plug it back in once.
 
@@ -91,11 +92,7 @@ sudo apt install ./powerdeck_*_amd64.deb       # Debian, Ubuntu
 sudo dnf install ./powerdeck-*.x86_64.rpm      # Fedora
 ```
 
-Then start PowerDeck from your launcher. Everything it needs comes with it, the udev rule included. To have it start when you log in:
-
-```
-systemctl --user enable --now powerdeck.service
-```
+Then start PowerDeck from your launcher. Everything it needs comes with it, the udev rule included. To have it start when you log in, open the Deck menu and switch on "Start when I log in".
 
 ### From source
 
@@ -186,6 +183,9 @@ opens decks as they come, each with its own view.
 
 `Settings`  
 PowerDeck's own file, readable JSON.
+
+`Autostart`  
+starting at login, by an entry in the desktop's autostart folder.
 
 `Mirror`  
 keeps the old program's settings in step, both ways.

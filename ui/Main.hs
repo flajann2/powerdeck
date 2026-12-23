@@ -35,6 +35,7 @@ import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, si
 
 import Gtk
 import Icon
+import PowerDeck.Autostart
 import PowerDeck.Daemon
 import PowerDeck.Gallery
 import PowerDeck.Image
@@ -458,6 +459,26 @@ build Works { station, news, leaving, tell } app = do
   expandY body
   everything <- column 0 [pure newsRow, pure body]
   setWindowChild window everything
+
+  loginText <- text "Start when I log in"
+  expandX loginText
+  loginSwitch <- switch
+  tooltip loginSwitch "Starts in the background, so your deck works straight away"
+  -- What it was last found to be. Showing that is not the user changing it.
+  atLogin <- newIORef False
+  let showLogin = startsAtLogin >>= \yes -> writeIORef atLogin yes >> setSwitch loginSwitch yes
+  on pop "map" showLogin
+  on1 loginSwitch "notify::active" $ \_ -> do
+    wanted <- getSwitch loginSwitch
+    was <- readIORef atLogin
+    when (wanted /= was) $ do
+      writeIORef atLogin wanted
+      setStartsAtLogin wanted >>= \case
+        Right n  -> forM_ n (complain news . T.pack)
+        Left why -> do
+          complain news ("Could not change whether PowerDeck starts when you log in: " <> T.pack why)
+          showLogin
+  append deckBox =<< row 12 [pure loginText, pure loginSwitch]
 
   quitButton <- textButton "Quit PowerDeck"
   on quitButton "clicked" $ quit app

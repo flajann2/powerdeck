@@ -29,6 +29,7 @@ import Test.Hspec hiding (Spec)
 import Text.Printf (printf)
 
 import PowerDeck
+import PowerDeck.Autostart
 import PowerDeck.Command
 import PowerDeck.Daemon
 import PowerDeck.Deck
@@ -55,6 +56,21 @@ main = do
         \((pid, what), expected) -> it (pid <> " " <> what) $ do
           let spec = maybe (error "unknown deck") id (specFor (read pid))
           map render (perform spec what) `shouldBe` expected
+
+    -- Only the entry: turning it on or off for real would change the login of
+    -- whoever runs the tests.
+    describe "starting at login" $ do
+      it "writes an entry that counts as on" $ do
+        let entry = entryFor ["/usr/bin/powerdeck-ui", "--background"]
+        entry `shouldSatisfy` isInfixOf "\nTryExec=/usr/bin/powerdeck-ui\nExec=/usr/bin/powerdeck-ui --background\n"
+        entry `shouldSatisfy` entryStarts
+      it "sees when a desktop has switched one off" $ do
+        entryStarts "[Desktop Entry]\nHidden=true\n" `shouldBe` False
+        entryStarts "[Desktop Entry]\nX-GNOME-Autostart-enabled = false\n" `shouldBe` False
+        entryStarts "[Desktop Entry]\nHidden=false\nX-GNOME-Autostart-enabled=true\n" `shouldBe` True
+      it "quotes what desktop entries would trip over" $
+        commandLine ["/home/a b/100%/$x\\y", "--background"]
+          `shouldBe` "\"/home/a b/100%%/\\\\$x\\\\\\\\y\" --background"
 
     describe "input" $ do
       it "reports only what changed" $ do

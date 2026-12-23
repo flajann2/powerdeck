@@ -83,6 +83,9 @@ foreign import ccall safe "gtk_scale_new_with_range" c_scale :: CInt -> CDouble 
 foreign import ccall safe "gtk_scale_set_draw_value" c_drawValue :: Object -> CInt -> IO ()
 foreign import ccall safe "gtk_range_get_value" c_getRange :: Object -> IO CDouble
 foreign import ccall safe "gtk_range_set_value" c_setRange :: Object -> CDouble -> IO ()
+foreign import ccall safe "gtk_switch_new" switch :: IO Object
+foreign import ccall safe "gtk_switch_get_active" c_getSwitch :: Object -> IO CInt
+foreign import ccall safe "gtk_switch_set_active" c_setSwitch :: Object -> CInt -> IO ()
 foreign import ccall safe "gtk_drop_down_new_from_strings" c_dropDown :: Ptr CString -> IO Object
 foreign import ccall safe "gtk_string_list_new" c_strings :: Ptr CString -> IO Object
 foreign import ccall safe "gtk_drop_down_set_model" c_setModel :: Object -> Object -> IO ()
@@ -290,6 +293,12 @@ getSlider = fmap round . c_getRange
 
 setSlider :: Object -> Int -> IO ()
 setSlider s = c_setRange s . fromIntegral
+
+getSwitch :: Object -> IO Bool
+getSwitch = fmap (/= 0) . c_getSwitch
+
+setSwitch :: Object -> Bool -> IO ()
+setSwitch s = c_setSwitch s . flag
 
 withStrings :: [Text] -> (Ptr CString -> IO a) -> IO a
 withStrings ts act = go ts []

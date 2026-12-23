@@ -12,7 +12,7 @@
     program, and only one can use the deck.
   + It has its own settings, in =~/.var/app/de.atomlogik.PowerDeck/=, and starts
     from =~/.streamdeck_ui.json= like any new installation.
-  + To start it at login, in Hyprland:
+  + To start it at login, switch that on in its Deck menu. Or, in Hyprland:
     =exec-once = flatpak run de.atomlogik.PowerDeck --background=
 
   =personal.yaml= was written by Claude, so it must not be sent to Flathub or

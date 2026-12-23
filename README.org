@@ -48,6 +48,7 @@
    + *Runs in the background*: close the window and the deck carries on. An icon in
      the status bar brings it back, lit while a deck is connected. It works in any
      bar with a StatusNotifierItem tray: Waybar, KDE, Xfce and most others.
+   + *Starts when you log in*, if you switch that on in the Deck menu.
    + *Unplug and replug* the deck whenever you like.
    + *Takes over from streamdeck-ui*: your pages come across, and changes are kept in
      step both ways, so you can go back. See below.
@@ -82,7 +83,8 @@
    systemctl --user enable --now powerdeck.service
    #+end_src
 
-   The second line starts it now, and in the background each time you log in. If
+   The second line starts it now, and in the background each time you log in. "Start
+   when I log in", in the Deck menu, does that too, and turns either off. If
    your session does not tell systemd when it starts, have your compositor start it
    instead. In Hyprland: =exec-once = systemctl --user start powerdeck=
 
@@ -104,11 +106,8 @@
    #+end_src
 
    Then start PowerDeck from your launcher. Everything it needs comes with it, the
-   udev rule included. To have it start when you log in:
-
-   #+begin_src fish
-   systemctl --user enable --now powerdeck.service
-   #+end_src
+   udev rule included. To have it start when you log in, open the Deck menu and
+   switch on "Start when I log in".
 
 *** From source
    It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and
@@ -199,6 +198,7 @@
    - =Daemon= :: makes a deck follow a shared view of its layout.
    - =Station= :: opens decks as they come, each with its own view.
    - =Settings= :: PowerDeck's own file, readable JSON.
+   - =Autostart= :: starting at login, by an entry in the desktop's autostart folder.
    - =Mirror= :: keeps the old program's settings in step, both ways.
    - =ui/Main.hs= :: the window. It follows the same view as the deck, so either
      can change it and both show it.

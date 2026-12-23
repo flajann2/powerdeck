@@ -29,6 +29,7 @@ import PowerDeck.Protocol
 import PowerDeck.Settings
 import PowerDeck.Mirror
 import PowerDeck.Transport
+    ( Transport(readInput, readFeature, writeFeature), send )
 
 main :: IO ()
 main = do

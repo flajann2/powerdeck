@@ -3,6 +3,8 @@ module PowerDeck.Daemon
   ( Notice (..)
   , explain
   , serve
+  , serveWith
+  , Stroke (..)
   , carryOut
   ) where
 
@@ -52,7 +54,27 @@ explain = \case
 -- The view is shared: presses change it, and so may anyone else, such as the
 -- window. The deck simply follows it.
 serve :: (Notice -> IO ()) -> TVar View -> Deck -> IO a
-serve tell shared deck = do
+serve = serveWith (\_ _ _ -> pure ())
+
+-- | Which way a key went.
+data Stroke = Down | Up
+  deriving (Eq, Show)
+
+-- | 'serve', and passes on every press and release, with the page the key was
+-- pressed on. One that only wakes the deck does not count. Each press gets its
+-- release, even if the deck goes while a key is held.
+serveWith :: (Stroke -> Int -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serveWith passOn tell shared deck = do
+  held <- newTVarIO M.empty
+  let release key = readTVar held >>= \h -> forM_ (M.lookup key h) $ \from -> do
+        writeTVar held (M.delete key h)
+        passOn Up from key
+      pressed from key = release key >> modifyTVar' held (M.insert key from) >> passOn Down from key
+  serving pressed release tell shared deck
+    `finally` atomically (readTVar held >>= mapM_ release . M.keys)
+
+serving :: (Int -> Key -> STM ()) -> (Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serving pressed release tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
     traverseFrames (evaluate . toNative spec) film
@@ -88,10 +110,13 @@ serve tell shared deck = do
               | dim, dimmed v < 20 -> shine (level v) >> go v False
               | otherwise -> do
                   (v', effects) <- atomically $ do
-                    (v', effects) <- press key <$> readTVar shared
+                    before <- readTVar shared
+                    pressed (page before) key
+                    let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
                   mapM_ (carryOut tell) effects
                   follow v v' dim
+            Just (Right (KeyUp key)) -> atomically (release key) >> step' v dim timer
             Just (Right _) -> step' v dim timer
 
         follow v v' dim = do

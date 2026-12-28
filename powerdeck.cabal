@@ -41,6 +41,12 @@ flag hidraw
   default:     False
   manual:      True
 
+flag plugins
+  description: Let other programs take part, over ZeroMQ. Needs Postillon, which
+               is not on Hackage yet, so build with cabal.plugins.project.
+  default:     False
+  manual:      True
+
 common shared
   default-language:   GHC2021
   default-extensions: LambdaCase, DerivingStrategies
@@ -77,6 +83,7 @@ library
                      PowerDeck.Layout
                      PowerDeck.Mirror
                      PowerDeck.Model
+                     PowerDeck.Plugins
                      PowerDeck.Protocol
                      PowerDeck.Settings
                      PowerDeck.Station
@@ -89,6 +96,11 @@ library
     pkgconfig-depends: hidapi-hidraw
   else
     pkgconfig-depends: hidapi-libusb
+  if flag(plugins)
+    cpp-options:     -DPLUGINS
+    exposed-modules: PowerDeck.Plugins.Message
+                     PowerDeck.Plugins.Router
+    build-depends:   postillon ==0.1.*, serialise >=0.2 && <0.3
 
 executable powerdeck
   import:         shared
@@ -117,3 +129,25 @@ test-suite spec
   main-is:        Spec.hs
   ghc-options:    -threaded
   build-depends:  powerdeck, hspec
+
+test-suite plugins
+  import:         shared
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Plugins.hs
+  ghc-options:    -threaded
+  if flag(plugins)
+    build-depends: powerdeck, postillon, hspec
+  else
+    buildable:     False
+
+-- A plugin to start from.
+executable powerdeck-example-plugin
+  import:         shared
+  hs-source-dirs: examples
+  main-is:        Plugin.hs
+  ghc-options:    -threaded
+  if flag(plugins)
+    build-depends: powerdeck, postillon
+  else
+    buildable:     False

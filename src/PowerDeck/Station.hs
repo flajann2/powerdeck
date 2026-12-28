@@ -2,6 +2,7 @@
 -- view, and lets go of those that leave.
 module PowerDeck.Station
   ( Station (..)
+  , Press (..)
   , newStation
   , attend
   , settingsNow
@@ -26,12 +27,21 @@ data Station = Station
   { views    :: TVar (Map String (TVar View))   -- ^ By serial number
   , attached :: TVar (Map String Spec)          -- ^ Those working now
   , trouble  :: TVar (Maybe String)             -- ^ Why a deck could not be used
+  , presses  :: TChan Press                     -- ^ And releases. To be read from a copy, see 'dupTChan'
   }
+
+-- | A key going down, or coming up again.
+data Press = Press
+  { stroke      :: Stroke
+  , pressedOn   :: String   -- ^ Serial number
+  , pressedPage :: Int      -- ^ Where it was, before the press led elsewhere
+  , pressedKey  :: Key
+  } deriving (Eq, Show)
 
 newStation :: Settings -> IO Station
 newStation s = Station
   <$> (newTVarIO =<< traverse (newTVarIO . open) (if M.null s then M.singleton "" blank else s))
-  <*> newTVarIO M.empty <*> newTVarIO Nothing
+  <*> newTVarIO M.empty <*> newTVarIO Nothing <*> newBroadcastTChanIO
 
 -- | Keeps at it until stopped.
 attend :: (Notice -> IO ()) -> Station -> IO a
@@ -49,7 +59,7 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
     look' d = handle (complain d) $
       withDeck d $ \deck ->
         bracket (atomically (claim d)) (\(serial, _) -> atomically (modifyTVar' (attached station) (M.delete serial))) $
-          \(_, view) -> serve tell view deck
+          \(serial, view) -> serveWith (\s p k -> writeTChan (presses station) (Press s serial p k)) tell view deck
 
     -- Being unplugged is nothing to complain about.
     complain d e = do

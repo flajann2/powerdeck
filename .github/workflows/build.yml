@@ -25,7 +25,7 @@ jobs:
       - name: Install libraries
         run: |
           pacman -Syu --noconfirm --needed base-devel git curl tar gmp ncurses \
-            gtk4 hidapi libwebp librsvg pango ttf-liberation \
+            gtk4 hidapi libwebp librsvg pango ttf-liberation zeromq \
             xorg-server-xvfb dbus adwaita-icon-theme procps-ng
       - uses: actions/checkout@v5
       - name: Install GHC and cabal
@@ -59,6 +59,11 @@ jobs:
           for how in "" --background; do
             dbus-run-session -- sh -c '"$1" $2 & p=$!; sleep 8; kill -TERM $p && wait $p' sh "$ui" "$how"
           done
+
+      - name: Build and test with plugins
+        run: |
+          cabal build all --enable-tests --project-file=cabal.plugins.project
+          cabal test plugins --enable-tests --project-file=cabal.plugins.project --test-show-details=direct
 
   # The AUR package, from this commit rather than a release.
   aur:

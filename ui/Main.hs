@@ -43,6 +43,7 @@ import PowerDeck.Image.Cairo
 import PowerDeck.Layout
 import PowerDeck.Mirror
 import PowerDeck.Model
+import PowerDeck.Plugins
 import PowerDeck.Settings
 import PowerDeck.Station
 
@@ -90,8 +91,9 @@ start showIt = do
         every 500 refresh
   code <- runApplication "de.atomlogik.PowerDeck" showIt startup activate $ \run -> do
     w <- readIORef works
-    withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ -> run
-      `finally` finish w
+    withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ ->
+      withPlugins (complain (news w) . T.pack) (station w) run
+        `finally` finish w
   when (code /= 0) $ exitWith (ExitFailure code)
 
 -- | What the window and the background share.

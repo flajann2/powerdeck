@@ -175,9 +175,9 @@
    + The old program has no page names, so those are in PowerDeck's file only.
 
 ** Plugins
-   Other programs can take part: they are told which keys are pressed, and can show
-   a page or switch a key to another of its states. They connect over ZeroMQ, with
-   PowerDeck as the router and each plugin a dealer, using [[https://github.com/flajann2/postillon][Postillon]].
+   Other programs can take part: they are told when each key is pressed and
+   released, and can show a page or switch a key to another of its states. They
+   connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [[https://github.com/flajann2/postillon][Postillon]].
 
    This is new, and not in the packages yet, because Postillon is not on Hackage. It
    needs GHC 9.14 and the ZeroMQ library (=aura -S zeromq= on Arch). Quit PowerDeck

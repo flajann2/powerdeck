@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds #-}
--- | The router that plugins connect to: tells them about key presses, and does
+-- | The router that plugins connect to: tells them about key presses and
+-- releases, and does
 -- what they ask for.
 module PowerDeck.Plugins.Router (withPlugins, grant) where
 
@@ -17,6 +18,7 @@ import System.Timeout (timeout)
 import Data.Flow.Zio.Common
 import Data.Flow.Zio.Socket
 
+import PowerDeck.Daemon (Stroke (..))
 import PowerDeck.Layout
 import PowerDeck.Model (Key (..))
 import PowerDeck.Plugins.Message
@@ -50,7 +52,8 @@ route station news router = do
         n <- readIORef count
         writeIORef count (n + 1)
         let Key k = pressedKey p
-            told = Data (BSPayload n (pack (Pressed (T.pack (pressedOn p)) (pressedPage p) k)))
+            what = case stroke p of { Down -> Pressed; Up -> Released }
+            told = Data (BSPayload n (pack (what (T.pack (pressedOn p)) (pressedPage p) k)))
         readIORef plugins >>= mapM_ (\who -> send router (who, told))
 
       hear = receive router >>= \case

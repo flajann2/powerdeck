@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
--- | A small plugin to start from. It says which keys are pressed, and a number
+-- | A small plugin to start from. It says which keys are pressed and released, and a number
 -- typed here shows that page.
 module Main (main) where
 
@@ -44,5 +44,8 @@ talk typed powerdeck = send powerdeck Hello >> go 0
         _ -> go n
 
 heard :: Happened -> IO ()
-heard (Pressed deck page key) =
-  putStrLn ("Key " <> show key <> " on page " <> show page <> " of deck " <> show deck)
+heard = \case
+  Pressed deck page key  -> say "pressed" deck page key
+  Released deck page key -> say "released" deck page key
+  where say what deck page key = putStrLn
+          ("Key " <> show key <> " " <> what <> ", page " <> show page <> " of deck " <> show deck)

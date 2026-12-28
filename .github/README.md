@@ -150,7 +150,7 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 
 ## Plugins
 
-Other programs can take part: they are told which keys are pressed, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+Other programs can take part: they are told when each key is pressed and released, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
 
 This is new, and not in the packages yet, because Postillon is not on Hackage. It needs GHC 9.14 and the ZeroMQ library (`aura -S zeromq` on Arch). Quit PowerDeck if it is running, then:
 

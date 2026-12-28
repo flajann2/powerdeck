@@ -7,6 +7,7 @@ import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Exception (bracket)
+import Control.Monad
 import Data.IORef
 import Data.Map.Strict qualified as M
 import System.Directory
@@ -17,6 +18,7 @@ import Test.Hspec
 import Data.Flow.Zio.Common
 import Data.Flow.Zio.Socket
 
+import PowerDeck.Daemon (Stroke (..))
 import PowerDeck.Layout
 import PowerDeck.Model (Key (..))
 import PowerDeck.Plugins
@@ -25,12 +27,13 @@ import PowerDeck.Station
 
 main :: IO ()
 main = hspec $ describe "plugins" $ do
-  it "are told of presses, every one of them" $ meeting $ \station -> do
-    a <- async (joined "a" listenOnce)
-    b <- async (joined "b" listenOnce)
+  it "are told of presses and releases, every one of them" $ meeting $ \station -> do
+    a <- async (joined "a" (replicateM 2 . listenOnce))
+    b <- async (joined "b" (replicateM 2 . listenOnce))
     threadDelay 500000
-    atomically (writeTChan (presses station) (Press "A1" 2 (Key 7)))
-    (,) <$> wait a <*> wait b `shouldReturn` (Right (Pressed "A1" 2 7), Right (Pressed "A1" 2 7))
+    atomically (forM_ [Down, Up] $ \s -> writeTChan (presses station) (Press s "A1" 2 (Key 7)))
+    let both = [Right (Pressed "A1" 2 7), Right (Released "A1" 2 7)]
+    (,) <$> wait a <*> wait b `shouldReturn` (both, both)
   it "can show a page, and one that is not there changes nothing" $ meeting $ \station -> joined "a" $ \d -> do
     ask' d (ShowPage "A1" 2)
     page <$> viewOf station `shouldReturn` 2

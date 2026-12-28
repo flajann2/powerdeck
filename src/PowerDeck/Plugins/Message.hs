@@ -26,6 +26,8 @@ import Data.Flow.Zio.Common (Endpoint)
 -- | From PowerDeck to every plugin.
 data Happened
   = Pressed Text Int Int   -- ^ Serial number, the page it was on, and the key
+  | Released Text Int Int  -- ^ The same three as when it was pressed, whatever
+                           -- page is on show by now
   deriving stock (Eq, Show, Generic)
   deriving anyclass Serialise
 

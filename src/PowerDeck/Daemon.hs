@@ -3,6 +3,7 @@ module PowerDeck.Daemon
   ( Notice (..)
   , explain
   , serve
+  , serveWith
   , carryOut
   ) where
 
@@ -52,7 +53,12 @@ explain = \case
 -- The view is shared: presses change it, and so may anyone else, such as the
 -- window. The deck simply follows it.
 serve :: (Notice -> IO ()) -> TVar View -> Deck -> IO a
-serve tell shared deck = do
+serve = serveWith (\_ _ -> pure ())
+
+-- | 'serve', and passes on every key press with the page it was on. One that
+-- only wakes the deck does not count.
+serveWith :: (Int -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serveWith pressed tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
     traverseFrames (evaluate . toNative spec) film
@@ -88,7 +94,9 @@ serve tell shared deck = do
               | dim, dimmed v < 20 -> shine (level v) >> go v False
               | otherwise -> do
                   (v', effects) <- atomically $ do
-                    (v', effects) <- press key <$> readTVar shared
+                    before <- readTVar shared
+                    pressed (page before) key
+                    let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
                   mapM_ (carryOut tell) effects
                   follow v v' dim

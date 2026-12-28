@@ -148,6 +148,23 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 - Use one at a time. If both change the file at once, PowerDeck's version wins and the other is kept with `.conflict` on the end.
 - The old program has no page names, so those are in PowerDeck's file only.
 
+## Plugins
+
+Other programs can take part: they are told which keys are pressed, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+
+This is new, and not in the packages yet, because Postillon is not on Hackage. It needs GHC 9.14 and the ZeroMQ library (`aura -S zeromq` on Arch). Quit PowerDeck if it is running, then:
+
+```
+make run PLUGINS=1            # the window, with plugins
+make example-plugin           # in another terminal
+```
+
+The example is `examples/Plugin.hs`, a good place to start your own. What can be said is in `src/PowerDeck/Plugins/Message.hs`. It is CBOR, so a plugin can be in any language with ZeroMQ.
+
+They meet at `powerdeck.sock` in `$XDG_RUNTIME_DIR`, which only you can open. Set `POWERDECK_PLUGINS` to another endpoint for both, such as `tcp://*:5556` for PowerDeck and `tcp://its-address:5556` for the plugin, or to `off` for none. **There is no password and no encryption**, so with `tcp` anyone who can reach that port can see your key presses and change your pages. Plugins cannot run commands.
+
+Only the window and the background take plugins, not `powerdeck run`.
+
 ## Packages
 
 - **AUR**: the PKGBUILD is in `packaging/aur/powerdeck`. `make release` tags a version and publishes it, and asks before each.
@@ -180,6 +197,9 @@ makes a deck follow a shared view of its layout.
 
 `Station`  
 opens decks as they come, each with its own view.
+
+`Plugins`  
+the router that plugins connect to, if built with it.
 
 `Settings`  
 PowerDeck's own file, readable JSON.

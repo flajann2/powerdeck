@@ -1,5 +1,9 @@
 # Changelog for PowerDeck
 
+## Not released yet
+
+- Plugins: other programs can follow key presses, show pages and switch states, over ZeroMQ. Only when built with `make build PLUGINS=1` for now
+
 ## 0.1.0.1
 
 - Upper bounds on the libraries it needs

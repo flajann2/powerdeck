@@ -328,6 +328,17 @@ main = do
         _ <- timeout 300000 (runDeck originalV2 stubborn (\d -> newTVarIO (open (two Nothing)) >>= \v -> serve (\n -> atomicModifyIORef'_ notes (n :)) v d))
         map fst . images <$> readIORef sent >>= (`shouldContain` [0])
         readIORef notes >>= (`shouldSatisfy` any (\case { NoBrightness _ -> True; _ -> False }))
+      it "passes on presses, with the page they were on, but not one that wakes it" $ do
+        (t, _, input) <- fake 0
+        view <- newTVarIO (open (two (Just 1)))
+        heard <- newTVarIO []
+        let pressed p k = modifyTVar' heard ((p, k) :)
+        _ <- timeout 5000000 (runDeck originalV2 t (\d -> race_ (serveWith pressed (\_ -> pure ()) view d) $ do
+          threadDelay 300000
+          putMVar input (down 0) >> putMVar input up >> putMVar input (down 3) >> putMVar input up
+          threadDelay 1600000                      -- long enough to dim
+          putMVar input (down 0) >> threadDelay 200000))
+        reverse <$> readTVarIO heard `shouldReturn` [(1, Key 0), (2, Key 3)]
       it "runs commands, and says when it cannot" $ do
         let file = "dist-newstyle/ran me"
         _ <- try (removeFile file) :: IO (Either IOException ())

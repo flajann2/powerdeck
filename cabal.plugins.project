@@ -1,0 +1,12 @@
+-- PowerDeck with plugins: cabal build all --project-file=cabal.plugins.project
+--
+-- Apart, because Postillon is not on Hackage yet and needs GHC 9.14.
+packages: .
+
+package powerdeck
+  flags: +plugins
+
+source-repository-package
+  type:     git
+  location: https://github.com/flajann2/postillon
+  tag:      fbcce89ebf0235d286e2365c12a74c2c5925ff24

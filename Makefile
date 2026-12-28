@@ -67,12 +67,15 @@ FLATPAK_BUILD := build-flatpak
 
 JOBS          ?= $(shell nproc)
 ARGS          ?=
+# PLUGINS=1 builds in the plugin router, which needs GHC 9.14 and ZeroMQ.
+PLUGINS       ?=
+PROJECT       := $(if $(PLUGINS),--project-file=cabal.plugins.project)
 
 README_ORG    := README.org
 README_MD     := .github/README.md
 
 .DEFAULT_GOAL := build
-.PHONY: help version deps build run background pages doctor test check install uninstall \
+.PHONY: help version deps build run background example-plugin pages doctor test check install uninstall \
         readme readme-check dist tag tag-push \
         changelog sdist upload-candidate publish docs-candidate docs-publish \
         aur-prepare aur-check aur-test aur-publish release tag-check \
@@ -96,13 +99,16 @@ deps: ## Install what it needs to build and run (Arch, via aura)
 # --------------------------------------------------------------- build -------
 
 build: ## Build powerdeck and powerdeck-ui
-	cabal build exe:$(CLI_NAME) exe:$(EXE_NAME) -j$(JOBS)
+	cabal build $(PROJECT) exe:$(CLI_NAME) exe:$(EXE_NAME) -j$(JOBS)
 
 run: ## Build and open the window
-	cabal run exe:$(EXE_NAME) -- $(ARGS)
+	cabal run $(PROJECT) exe:$(EXE_NAME) -- $(ARGS)
 
 background: ## Build and run without the window, only the icon in the status bar
-	cabal run exe:$(EXE_NAME) -- --background
+	cabal run $(PROJECT) exe:$(EXE_NAME) -- --background
+
+example-plugin: ## Run the example plugin (PowerDeck must be running with PLUGINS=1)
+	cabal run --project-file=cabal.plugins.project exe:powerdeck-example-plugin
 
 pages: ## List every page (ARGS="--pictures DIR" draws them too)
 	cabal run exe:$(CLI_NAME) -- pages $(ARGS)
@@ -111,7 +117,7 @@ doctor: ## Check that the deck answers (quit PowerDeck first)
 	cabal run exe:$(CLI_NAME) -- doctor
 
 test: ## Run the test suite
-	cabal test --test-show-details=direct
+	cabal test $(PROJECT) --test-show-details=direct
 
 check: ## cabal check (package metadata)
 	cabal check

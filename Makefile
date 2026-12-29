@@ -44,8 +44,6 @@ AUR_ROOT      ?= /development/aur
 PKGREL        ?= 1
 AUR_SRC       := packaging/aur/$(PKG_NAME)
 AUR_DEST      := $(AUR_ROOT)/$(PKG_NAME)
-# The version of Postillon to build plugins with
-POSTILLON     := $(shell sed -n 's/^ *tag: *v//p' cabal.plugins.project)
 
 # The already built package, powerdeck-bin. BIN_PKGREL goes up when it has to be
 # rebuilt for the same version, because Arch changed a library.
@@ -211,7 +209,7 @@ aur-prepare: ## Set pkgver, update checksums and .SRCINFO in the AUR clone
 	    echo "  git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/$(PKG_NAME).git $(AUR_DEST)"; exit 1; }
 	@git ls-remote --exit-code --tags $(GITHUB_REMOTE) $(TAG) >/dev/null || \
 	  { echo "$(TAG) is not on $(GITHUB_REMOTE); run 'make tag tag-push' first."; exit 1; }
-	sed -i -E 's/^pkgver=.*/pkgver=$(VERSION)/; s/^pkgrel=.*/pkgrel=$(PKGREL)/; s/^_postillon=.*/_postillon=$(POSTILLON)/' $(AUR_SRC)/PKGBUILD
+	sed -i -E 's/^pkgver=.*/pkgver=$(VERSION)/; s/^pkgrel=.*/pkgrel=$(PKGREL)/' $(AUR_SRC)/PKGBUILD
 	cp $(AUR_SRC)/PKGBUILD $(AUR_DEST)/PKGBUILD
 	cd $(AUR_DEST) && updpkgsums && makepkg --printsrcinfo > .SRCINFO
 	cp $(AUR_DEST)/PKGBUILD $(AUR_SRC)/PKGBUILD

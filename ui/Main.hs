@@ -176,6 +176,7 @@ data Scene = Scene
   , keyNow   :: Key
   , newsNow  :: Maybe Text
   , undoNow  :: Maybe Text
+  , copyNow  :: Maybe Button         -- ^ The key last copied
   } deriving Eq
 
 -- | A look ready for the screen: each frame with the time it ends, and what
@@ -220,6 +221,7 @@ build Works { station, news, leaving, tell } app = do
   selected <- newIORef (Key 0)
   filling  <- newIORef False
   history  <- newIORef []
+  copied   <- newIORef Nothing
   lastEdit <- newIORef Nothing
   drawing  <- newIORef =<< screenGallery originalV2
   reels    <- newIORef M.empty
@@ -233,6 +235,7 @@ build Works { station, news, leaving, tell } app = do
             serial = case wanted of { Just d | M.member d known -> d; _ -> first' }
         view <- maybe (pure (open blank)) readTVarIO (M.lookup serial known)
         key <- readIORef selected
+        held <- readIORef copied
         undo <- fmap (\(what, _, _) -> what) . listToMaybe <$> readIORef history
         let spec = fromMaybe (guessSpec (layout view)) (M.lookup serial here)
             title d = maybe "Deck" (T.pack . specName) (M.lookup d here) <> (if null d then "" else " · " <> T.pack d)
@@ -240,7 +243,8 @@ build Works { station, news, leaving, tell } app = do
           { decks = [(d, title d) | d <- M.keys known], deckNow = serial, specNow = spec
           , live = M.member serial here, viewNow = view
           , keyNow = if key `elem` allKeys spec then key else Key 0
-          , newsNow = maybe said (Just . T.pack) why, undoNow = undo }
+          , newsNow = maybe said (Just . T.pack) why, undoNow = undo
+          , copyNow = held }
 
       alter f = do
         s <- scene
@@ -262,6 +266,11 @@ build Works { station, news, leaving, tell } app = do
             writeIORef lastEdit (Just (what, now))
             alter (f s)
       editKey what f = edit what (\s -> f (keyNow s))
+      -- Whole keys, with every state. They keep, so they can go on another page or
+      -- another deck, and more than once.
+      copyKey = scene >>= \s -> forM_ (buttonAt (keyNow s) (viewNow s)) (writeIORef copied . Just)
+      pasteKey = scene >>= \s -> forM_ (copyNow s) $ \b ->
+        edit ("pasted on key " <> T.pack (show (let Key k = keyNow s in k + 1))) (\s' -> putButton (keyNow s') b)
       onFace what f = editKey what (\k -> editFace k f)
       onLabel what f = onFace what (\x -> x { look = (look x) { label = f <$> label (look x) } })
       setPicture p = onFace "picture" (\x -> x { look = (look x) { icon = p } })
@@ -336,7 +345,7 @@ build Works { station, news, leaving, tell } app = do
   styled ["deck"] keys
   centred keys
   cells <- newIORef []
-  explained <- text "Click a key to change it. Drag one onto another to swap them, or drop a picture file on it."
+  explained <- text "Click a key to change it. Drag one onto another to swap them, or drop a picture file on it. Ctrl+C copies a key and Ctrl+V pastes it, on any page."
   styled ["quiet"] explained
   wrapping 60 explained
   centre <- column 18 [pure pageName, pure keys, pure explained]
@@ -435,10 +444,17 @@ build Works { station, news, leaving, tell } app = do
       mapM_ (carryOut tell) effects
   clear <- textButton "Clear Key"
   on clear "clicked" $ editKey "cleared key" clearButton
+  copyIt <- textButton "Copy Key"
+  tooltip copyIt "Copy all of this key, to paste on another, on any page (Ctrl+C)"
+  on copyIt "clicked" copyKey
+  pasteIt <- textButton "Paste Key"
+  on pasteIt "clicked" pasteKey
+  copyRow <- row 6 [copyIt <$ expandX copyIt, pasteIt <$ expandX pasteIt]
   finalRow <- row 6 [tryIt <$ expandX tryIt, clear <$ expandX clear]
 
   fields <- column 8
-    [ pure keyTitle, pure faceRow
+    -- First, so that they stay put from one key to the next.
+    [ pure keyTitle, pure copyRow, pure faceRow
     , heading' "Picture", pure pictureRow, pure pictureWrong, pure paperRow
     , heading' "Label", pure labelView, pure fontRow, pure placeRow
     , heading' "When pressed", pure command, pure leadsRow, pure brighterRow, pure becomesRow, pure unable
@@ -514,6 +530,8 @@ build Works { station, news, leaving, tell } app = do
           setButtonChild b p
           shows' <- newIORef nullPtr
           on b "clicked" $ writeIORef selected key
+          onKeys b "<Control>c" $ writeIORef selected key >> copyKey
+          onKeys b "<Control>v" $ writeIORef selected key >> pasteKey
           draggable b k (M.member key . current . viewNow <$> scene) (readIORef shows')
           onDropNumber b $ \from -> unless (from == k) $ do
             edit "moved key" (const (swapButtons (Key from) key))
@@ -541,6 +559,11 @@ build Works { station, news, leaving, tell } app = do
         when (differs undoNow) $ do
           sensitive undoButton (isJust (undoNow s))
           tooltip undoButton (maybe "Nothing to undo" ("Undo: " <>) (undoNow s))
+        when (differs copyNow) $ do
+          sensitive pasteIt (isJust (copyNow s))
+          tooltip pasteIt $ case copyNow s of
+            Nothing -> "Copy a key first"
+            Just _  -> "Replace this key with the one copied (Ctrl+V)"
         when (differs newsNow) $ do
           visible newsRow (isJust (newsNow s))
           setLabel newsText (fromMaybe "" (newsNow s))
@@ -613,6 +636,7 @@ build Works { station, news, leaving, tell } app = do
           setLabel unable ("This key is also meant to " <> T.intercalate " and " cannot
             <> ". PowerDeck cannot do that yet, but keeps it.")
           sensitive clear (face /= emptyFace)
+          sensitive copyIt (isJust (buttonAt (keyNow s) v))
           sensitive tryIt (not (null (actions face)))
 
       startAfresh spec = do

@@ -145,10 +145,12 @@ foreign import ccall safe "ui_css" c_css :: CString -> IO ()
 foreign import ccall safe "g_free" c_free :: Ptr a -> IO ()
 foreign import ccall safe "g_object_unref" unref :: Object -> IO ()
 foreign import ccall safe "ui_connect" c_connect :: Object -> CString -> FunPtr a -> IO ()
+foreign import ccall safe "ui_shortcut" c_shortcut :: Object -> CString -> FunPtr (Object -> Ptr () -> Ptr () -> IO CInt) -> IO ()
 foreign import ccall safe "ui_every" c_every :: CUInt -> FunPtr (Ptr () -> IO CInt) -> IO ()
 
 foreign import ccall "wrapper" call2 :: (Object -> Ptr () -> IO ()) -> IO (FunPtr (Object -> Ptr () -> IO ()))
 foreign import ccall "wrapper" call3 :: (Object -> Ptr () -> Ptr () -> IO ()) -> IO (FunPtr (Object -> Ptr () -> Ptr () -> IO ()))
+foreign import ccall "wrapper" callShortcut :: (Object -> Ptr () -> Ptr () -> IO CInt) -> IO (FunPtr (Object -> Ptr () -> Ptr () -> IO CInt))
 foreign import ccall "wrapper" callPrepare :: (Object -> CDouble -> CDouble -> Ptr () -> IO Object) -> IO (FunPtr (Object -> CDouble -> CDouble -> Ptr () -> IO Object))
 foreign import ccall "wrapper" callDrop :: (Object -> Ptr () -> CDouble -> CDouble -> Ptr () -> IO CInt) -> IO (FunPtr (Object -> Ptr () -> CDouble -> CDouble -> Ptr () -> IO CInt))
 foreign import ccall "wrapper" callTick :: (Ptr () -> IO CInt) -> IO (FunPtr (Ptr () -> IO CInt))
@@ -181,6 +183,10 @@ on object signal act = string signal $ \s -> c_connect object s =<< call2 (\_ _ 
 -- | For those that pass one thing more, @notify::…@ among them.
 on1 :: Object -> String -> (Ptr () -> IO ()) -> IO ()
 on1 object signal act = string signal $ \s -> c_connect object s =<< call3 (\_ x _ -> act x)
+
+-- | For keys such as @\<Control>c@, pressed while the widget has the focus.
+onKeys :: Object -> String -> IO () -> IO ()
+onKeys w keys act = string keys $ \k -> c_shortcut w k =<< callShortcut (\_ _ _ -> 1 <$ act)
 
 -- | Again and again, for as long as it says so.
 every :: Int -> IO Bool -> IO ()

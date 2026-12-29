@@ -33,6 +33,8 @@ module PowerDeck.Layout
   , addFace
   , removeFace
   , clearButton
+  , buttonAt
+  , putButton
   , swapButtons
   , guessSpec
   ) where
@@ -217,6 +219,14 @@ removeFace key = onButton key $ \b ->
 
 clearButton :: Key -> View -> View
 clearButton key v = overPages (M.adjust (M.delete key) (page v)) v
+
+-- | All there is to a key on the current page, unless it was never touched.
+buttonAt :: Key -> View -> Maybe Button
+buttonAt key = M.lookup key . current
+
+-- | Replaces whatever the key was.
+putButton :: Key -> Button -> View -> View
+putButton key b v = overPages (M.adjust (M.insert key b) (page v)) v
 
 -- | Trades places. Moving onto an empty key is the same thing.
 swapButtons :: Key -> Key -> View -> View

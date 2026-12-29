@@ -31,6 +31,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 ### In the window
 
 - Shows the deck as it is, animations included. Turn a page on either and the other follows. Changes appear on the deck as you type.
+- Copy a key, with all its states, and paste it on another, on any page or deck: Ctrl+C and Ctrl+V, or the buttons beside it.
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck.

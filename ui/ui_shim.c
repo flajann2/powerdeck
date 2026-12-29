@@ -71,6 +71,17 @@ char *ui_get_font(GtkFontDialogButton *button) {
   return name;
 }
 
+/* Such as "<Control>c", for when the widget or something in it has the focus. */
+void ui_shortcut(GtkWidget *widget, const char *keys, GtkShortcutFunc callback) {
+  GtkEventController *c = gtk_shortcut_controller_new();
+  gtk_shortcut_controller_add_shortcut(
+      GTK_SHORTCUT_CONTROLLER(c),
+      gtk_shortcut_new(gtk_shortcut_trigger_parse_string(keys),
+                       gtk_callback_action_new(callback, (gpointer)callback,
+                                               let_go_source)));
+  gtk_widget_add_controller(widget, c);
+}
+
 /* Dragging carries the number of the key it started from. */
 GtkEventController *ui_drag_source(void) {
   GtkDragSource *s = gtk_drag_source_new();

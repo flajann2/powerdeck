@@ -242,6 +242,15 @@ main = do
         let v = swapButtons (Key 3) (Key 9) (run "a" v0)
         (actions (faceAt (Key 9) v), M.keys (current v)) `shouldBe` ([Run "a"], [Key 9])
         current (clearButton (Key 9) v) `shouldBe` M.empty
+      it "copies all of a key to another page, over what was there" $ do
+        let from = chooseFace (Key 3) 1 (run "b" (addFace (Key 3) (run "a" v0)))
+            there = editFace (Key 5) (\f -> f { actions = [Run "old"] }) (addPage from)
+        copied <- maybe (fail "nothing to copy") pure (buttonAt (Key 3) from)
+        let v = putButton (Key 5) copied there
+        (page v == page from, buttonAt (Key 5) v) `shouldBe` (False, Just copied)
+        (M.size (faces copied), showing copied) `shouldBe` (2, 1)
+        M.lookup (page from) (pages (layout v)) `shouldBe` M.lookup (page from) (pages (layout from))
+        buttonAt (Key 7) v `shouldBe` Nothing
       it "adds, names and removes pages without renumbering" $ do
         let v = renamePage 2 "Music" (addPage (addPage v0))
             w = removePage 2 v { page = 2 }

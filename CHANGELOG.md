@@ -3,7 +3,7 @@
 ## Not released yet
 
 - Copy a key and paste it on another, on any page
-- Plugins: other programs can follow key presses and releases, show pages and switch states, over ZeroMQ. With examples in Haskell and Python. Only when built with `make build PLUGINS=1` for now
+- Plugins: other programs can follow key presses and releases, show pages and switch states, over ZeroMQ. With examples in Haskell and Python. In the AUR packages, or when built with `make build PLUGINS=1`
 
 ## 0.1.0.1
 

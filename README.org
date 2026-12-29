@@ -57,7 +57,8 @@
      step both ways, so you can go back. See below.
    + *Settings you can read*: one JSON file, saved as you go.
    + *Plugins*: other programs, in any language, can follow the keys and change what
-     is on show. Not in the packages yet: see Plugins below.
+     is on show. In the AUR packages, and in others once Postillon is on Hackage: see
+     Plugins below.
    + =powerdeck=, for the terminal: =run=, =pages=, =play=, =list=, =doctor= and =inspect=.
 
 *** Not yet
@@ -186,17 +187,18 @@
    router and each plugin a dealer, using [[https://github.com/flajann2/postillon][Postillon]].
 
 *** Trying it
-   This is new, and not in the packages yet, because Postillon is not on Hackage. It
-   needs GHC 9.14 and the ZeroMQ library (=aura -S zeromq= on Arch). Quit PowerDeck
-   if it is running, then:
+   The AUR packages take plugins, from the version after 0.1.0.1. The =.deb=, =.rpm=
+   and Flatpak do not yet, nor does Hackage, where Postillon still has to go first.
+
+   From source it needs GHC 9.4 or later and the ZeroMQ library (=aura -S zeromq= on
+   Arch). Quit PowerDeck if it is running, then:
 
    #+begin_src fish
    make run PLUGINS=1            # the window, with plugins
    make example-plugin           # in another terminal
    #+end_src
 
-   To install it that way, use =make install PLUGINS=1=, each time you install. The
-   ones from the AUR and the other packages do not take plugins.
+   To install it that way, use =make install PLUGINS=1=, each time you install.
 
    Press a key, and the example says so. Type the number of a page, and the deck shows
    it. There is one in Python too, which does the same:

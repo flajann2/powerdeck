@@ -165,6 +165,8 @@ make run PLUGINS=1            # the window, with plugins
 make example-plugin           # in another terminal
 ```
 
+To install it that way, use `make install PLUGINS=1`, each time you install. The ones from the AUR and the other packages do not take plugins.
+
 Press a key, and the example says so. Type the number of a page, and the deck shows it. There is one in Python too, which does the same:
 
 ```

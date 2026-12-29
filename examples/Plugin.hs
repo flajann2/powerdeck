@@ -8,6 +8,7 @@ import Control.Concurrent (forkIO)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Monad
+import Data.Text qualified as T
 import System.Exit (die)
 import System.IO
 import Text.Read (readMaybe)
@@ -45,7 +46,7 @@ talk typed powerdeck = send powerdeck Hello >> go 0
 
 heard :: Happened -> IO ()
 heard = \case
-  Pressed deck page key  -> say "pressed" deck page key
-  Released deck page key -> say "released" deck page key
-  where say what deck page key = putStrLn
-          ("Key " <> show key <> " " <> what <> ", page " <> show page <> " of deck " <> show deck)
+  Pressed deck page name key  -> say "pressed" deck page name key
+  Released deck page name key -> say "released" deck page name key
+  where say what deck page name key = putStrLn
+          ("Key " <> show key <> " " <> what <> ", page " <> show page <> " (" <> T.unpack name <> ") of deck " <> T.unpack deck)

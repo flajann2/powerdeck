@@ -31,8 +31,8 @@ main = hspec $ describe "plugins" $ do
     a <- async (joined "a" (replicateM 2 . listenOnce))
     b <- async (joined "b" (replicateM 2 . listenOnce))
     threadDelay 500000
-    atomically (forM_ [Down, Up] $ \s -> writeTChan (presses station) (Press s "A1" 2 (Key 7)))
-    let both = [Right (Pressed "A1" 2 7), Right (Released "A1" 2 7)]
+    atomically (forM_ [Down, Up] $ \s -> writeTChan (presses station) (Press s "A1" 2 "Musik für später" (Key 7)))
+    let both = [Right (Pressed "A1" 2 "Musik für später" 7), Right (Released "A1" 2 "Musik für später" 7)]
     (,) <$> wait a <*> wait b `shouldReturn` (both, both)
   it "can show a page, and one that is not there changes nothing" $ meeting $ \station -> joined "a" $ \d -> do
     ask' d (ShowPage "A1" 2)

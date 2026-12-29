@@ -2,7 +2,7 @@
 
 ## Not released yet
 
-- Plugins: other programs can follow key presses and releases, show pages and switch states, over ZeroMQ. Only when built with `make build PLUGINS=1` for now
+- Plugins: other programs can follow key presses and releases, show pages and switch states, over ZeroMQ. With examples in Haskell and Python. Only when built with `make build PLUGINS=1` for now
 
 ## 0.1.0.1
 

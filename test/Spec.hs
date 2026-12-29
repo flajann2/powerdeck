@@ -330,9 +330,10 @@ main = do
         readIORef notes >>= (`shouldSatisfy` any (\case { NoBrightness _ -> True; _ -> False }))
       it "passes on presses and releases, with the page they began on, but not one that wakes it" $ do
         (t, _, input) <- fake 0
-        view <- newTVarIO (open (two (Just 1)))
+        view <- newTVarIO (open (two (Just 1)) { pageNames = M.singleton 2 "Music" })
         heard <- newTVarIO []
-        let passed s p k = modifyTVar' heard ((s, p, k) :)
+        let (one, music) = ((1, "Page 1"), (2, "Music"))
+            passed s p k = modifyTVar' heard ((s, p, k) :)
         _ <- timeout 5000000 (runDeck originalV2 t (\d -> race_ (serveWith passed (\_ -> pure ()) view d) $ do
           threadDelay 300000
           putMVar input (down 0) >> putMVar input up >> putMVar input (down 3) >> putMVar input up
@@ -340,8 +341,8 @@ main = do
           putMVar input (down 0) >> putMVar input up >> threadDelay 200000
           putMVar input (down 1) >> threadDelay 200000))   -- still held at the end
         reverse <$> readTVarIO heard `shouldReturn`
-          [ (Down, 1, Key 0), (Up, 1, Key 0), (Down, 2, Key 3), (Up, 2, Key 3)
-          , (Down, 1, Key 1), (Up, 1, Key 1) ]
+          [ (Down, one, Key 0), (Up, one, Key 0), (Down, music, Key 3), (Up, music, Key 3)
+          , (Down, one, Key 1), (Up, one, Key 1) ]
       it "runs commands, and says when it cannot" $ do
         let file = "dist-newstyle/ran me"
         _ <- try (removeFile file) :: IO (Either IOException ())

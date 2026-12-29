@@ -176,8 +176,9 @@
 
 ** Plugins
    Other programs can take part: they are told when each key is pressed and
-   released, and can show a page or switch a key to another of its states. They
-   connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [[https://github.com/flajann2/postillon][Postillon]].
+   released, with the number and name of its page, and can show a page or switch a
+   key to another of its states. They connect over ZeroMQ, with PowerDeck as the
+   router and each plugin a dealer, using [[https://github.com/flajann2/postillon][Postillon]].
 
    This is new, and not in the packages yet, because Postillon is not on Hackage. It
    needs GHC 9.14 and the ZeroMQ library (=aura -S zeromq= on Arch). Quit PowerDeck
@@ -190,7 +191,12 @@
 
    The example is =examples/Plugin.hs=, a good place to start your own. What can be
    said is in =src/PowerDeck/Plugins/Message.hs=. It is CBOR, so a plugin can be in
-   any language with ZeroMQ.
+   any language with ZeroMQ. =examples/plugin.py= does the same in Python:
+
+   #+begin_src fish
+   aura -S --needed python-pyzmq python-cbor2
+   python examples/plugin.py
+   #+end_src
 
    They meet at =powerdeck.sock= in =$XDG_RUNTIME_DIR=, which only you can open. Set
    =POWERDECK_PLUGINS= to another endpoint for both, such as =tcp://*:5556= for

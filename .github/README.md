@@ -150,7 +150,7 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 
 ## Plugins
 
-Other programs can take part: they are told when each key is pressed and released, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+Other programs can take part: they are told when each key is pressed and released, with the number and name of its page, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
 
 This is new, and not in the packages yet, because Postillon is not on Hackage. It needs GHC 9.14 and the ZeroMQ library (`aura -S zeromq` on Arch). Quit PowerDeck if it is running, then:
 
@@ -159,7 +159,12 @@ make run PLUGINS=1            # the window, with plugins
 make example-plugin           # in another terminal
 ```
 
-The example is `examples/Plugin.hs`, a good place to start your own. What can be said is in `src/PowerDeck/Plugins/Message.hs`. It is CBOR, so a plugin can be in any language with ZeroMQ.
+The example is `examples/Plugin.hs`, a good place to start your own. What can be said is in `src/PowerDeck/Plugins/Message.hs`. It is CBOR, so a plugin can be in any language with ZeroMQ. `examples/plugin.py` does the same in Python:
+
+```
+aura -S --needed python-pyzmq python-cbor2
+python examples/plugin.py
+```
 
 They meet at `powerdeck.sock` in `$XDG_RUNTIME_DIR`, which only you can open. Set `POWERDECK_PLUGINS` to another endpoint for both, such as `tcp://*:5556` for PowerDeck and `tcp://its-address:5556` for the plugin, or to `off` for none. **There is no password and no encryption**, so with `tcp` anyone who can reach that port can see your key presses and change your pages. Plugins cannot run commands.
 

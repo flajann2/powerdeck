@@ -53,7 +53,7 @@ route station news router = do
         writeIORef count (n + 1)
         let Key k = pressedKey p
             what = case stroke p of { Down -> Pressed; Up -> Released }
-            told = Data (BSPayload n (pack (what (T.pack (pressedOn p)) (pressedPage p) k)))
+            told = Data (BSPayload n (pack (what (T.pack (pressedOn p)) (pressedPage p) (pressedTitle p) k)))
         readIORef plugins >>= mapM_ (\who -> send router (who, told))
 
       hear = receive router >>= \case

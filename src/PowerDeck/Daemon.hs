@@ -60,10 +60,10 @@ serve = serveWith (\_ _ _ -> pure ())
 data Stroke = Down | Up
   deriving (Eq, Show)
 
--- | 'serve', and passes on every press and release, with the page the key was
--- pressed on. One that only wakes the deck does not count. Each press gets its
+-- | 'serve', and passes on every press and release, with the number and title of
+-- the page the key was pressed on. One that only wakes the deck does not count. Each press gets its
 -- release, even if the deck goes while a key is held.
-serveWith :: (Stroke -> Int -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serveWith :: (Stroke -> (Int, T.Text) -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
 serveWith passOn tell shared deck = do
   held <- newTVarIO M.empty
   let release key = readTVar held >>= \h -> forM_ (M.lookup key h) $ \from -> do
@@ -73,7 +73,7 @@ serveWith passOn tell shared deck = do
   serving pressed release tell shared deck
     `finally` atomically (readTVar held >>= mapM_ release . M.keys)
 
-serving :: (Int -> Key -> STM ()) -> (Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serving :: ((Int, T.Text) -> Key -> STM ()) -> (Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
 serving pressed release tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
@@ -111,7 +111,7 @@ serving pressed release tell shared deck = do
               | otherwise -> do
                   (v', effects) <- atomically $ do
                     before <- readTVar shared
-                    pressed (page before) key
+                    pressed (page before, pageTitle (layout before) (page before)) key
                     let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
                   mapM_ (carryOut tell) effects

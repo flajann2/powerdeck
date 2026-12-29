@@ -15,6 +15,7 @@ import Control.Exception
 import Control.Monad
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
+import Data.Text (Text)
 
 import PowerDeck.Daemon
 import PowerDeck.Deck
@@ -35,6 +36,7 @@ data Press = Press
   { stroke      :: Stroke
   , pressedOn   :: String   -- ^ Serial number
   , pressedPage :: Int      -- ^ Where it was, before the press led elsewhere
+  , pressedTitle :: Text    -- ^ And what that page was called
   , pressedKey  :: Key
   } deriving (Eq, Show)
 
@@ -59,7 +61,7 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
     look' d = handle (complain d) $
       withDeck d $ \deck ->
         bracket (atomically (claim d)) (\(serial, _) -> atomically (modifyTVar' (attached station) (M.delete serial))) $
-          \(serial, view) -> serveWith (\s p k -> writeTChan (presses station) (Press s serial p k)) tell view deck
+          \(serial, view) -> serveWith (\s (p, title) k -> writeTChan (presses station) (Press s serial p title k)) tell view deck
 
     -- Being unplugged is nothing to complain about.
     complain d e = do

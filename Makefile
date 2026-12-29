@@ -123,7 +123,7 @@ check: ## cabal check (package metadata)
 	cabal check
 
 install: ## Install for this user, with launcher entry, and start it with the session
-	./install.sh
+	PLUGINS=$(PLUGINS) ./install.sh
 
 uninstall: ## Undo make install; settings stay
 	./install.sh --remove

@@ -31,8 +31,8 @@ withPlugins say station act = whereToMeet >>= \case
   Nothing -> act
   Just endpoint -> do
     news <- atomically (dupTChan (presses station))
-    -- Closing waits for messages on their way, forever in Postillon before it
-    -- had a limit. A plugin that no longer reads is no reason not to stop.
+    -- Closing waits up to a second for messages on their way. This is in case it
+    -- ever takes longer: a plugin that no longer reads is no reason not to stop.
     bracket (async (listen endpoint news)) (timeout 2000000 . cancel) (const act)
   where
     listen endpoint news = handleJust unlessStopped

@@ -463,10 +463,12 @@ fake micros = do
     { writeOutput  = \b -> threadDelay micros >> atomicModifyIORef'_ sent (b :)
     , writeFeature = \b -> atomicModifyIORef'_ sent (b :)
     , readFeature  = \_ n -> pure (B.replicate n 0)
-    , readInput    = timeout 20000 (takeMVar input) >>= \case
+    -- Not 'timeout' around 'takeMVar': now and then that takes a report and
+    -- still times out, and the key press is lost.
+    , readInput    = tryTakeMVar input >>= \case
         Just Nothing  -> throwIO (Refused "read" "No such device")
         Just (Just b) -> pure (Just b)
-        Nothing       -> pure Nothing
+        Nothing       -> Nothing <$ threadDelay 2000
     }, sent, input )
 
 -- | Key and first image byte, in the order sent.

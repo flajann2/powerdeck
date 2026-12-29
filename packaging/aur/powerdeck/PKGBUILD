@@ -4,8 +4,8 @@ pkgname=powerdeck
 pkgver=0.1.0.1
 pkgrel=1
 # Postillon, for the plugins, is not on Hackage yet. `make aur-prepare` copies the
-# commit from cabal.plugins.project.
-_postillon=afa7a8c9b9649cb42b636d24e73b702f6b878237
+# version from cabal.plugins.project.
+_postillon=0.1.0.1
 pkgdesc="Set up and run Elgato Stream Decks, with animated keys and a GTK window"
 arch=('x86_64')
 url="https://github.com/flajann2/powerdeck"
@@ -18,7 +18,7 @@ makedepends=('ghc' 'ghc-static' 'cabal-install')
 # GHC binaries carry no debug info: a -debug package would be empty.
 options=('!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-        "postillon-$_postillon.tar.gz::https://github.com/flajann2/postillon/archive/$_postillon.tar.gz")
+        "postillon-$_postillon.tar.gz::https://github.com/flajann2/postillon/archive/refs/tags/v$_postillon.tar.gz")
 # Filled in by `make aur-prepare`, once the tag is on GitHub
 sha256sums=('SKIP'
             'SKIP')
@@ -48,7 +48,7 @@ _project() {
 
 prepare() {
     cd "$pkgname-$pkgver"
-    if ! grep -q "tag: *$_postillon\$" cabal.plugins.project; then
+    if ! grep -q "tag: *v$_postillon\$" cabal.plugins.project; then
         echo "ERROR: cabal.plugins.project wants another Postillon than $_postillon"
         return 1
     fi

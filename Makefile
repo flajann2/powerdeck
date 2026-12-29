@@ -44,8 +44,8 @@ AUR_ROOT      ?= /development/aur
 PKGREL        ?= 1
 AUR_SRC       := packaging/aur/$(PKG_NAME)
 AUR_DEST      := $(AUR_ROOT)/$(PKG_NAME)
-# The Postillon to build plugins with
-POSTILLON     := $(shell sed -n 's/^ *tag: *//p' cabal.plugins.project)
+# The version of Postillon to build plugins with
+POSTILLON     := $(shell sed -n 's/^ *tag: *v//p' cabal.plugins.project)
 
 # The already built package, powerdeck-bin. BIN_PKGREL goes up when it has to be
 # rebuilt for the same version, because Arch changed a library.

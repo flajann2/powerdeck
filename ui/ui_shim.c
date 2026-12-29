@@ -173,3 +173,49 @@ void ui_notify(GApplication *app, const char *title, const char *body) {
   g_application_send_notification(app, "powerdeck", n);
   g_object_unref(n);
 }
+
+/* Sees every key before anything in the window does. The callback gets whether
+   it went down, its number, XKB name, character and modifiers, and says whether
+   to keep it from the rest. */
+typedef int (*KeyCallback)(int down, int code, const char *name, int character,
+                           int modifiers);
+
+static int key_event(GtkEventController *c, int down, guint keyval, guint code,
+                     GdkModifierType state, KeyCallback callback) {
+  /* Caps Lock and Num Lock are not held by anyone. */
+  int held = (state & GDK_CONTROL_MASK ? 1 : 0) | (state & GDK_ALT_MASK ? 2 : 0) |
+             (state & GDK_SHIFT_MASK ? 4 : 0) | (state & GDK_SUPER_MASK ? 8 : 0);
+  /* With Ctrl held, the character is still the one on the key. */
+  guint32 character = gdk_keyval_to_unicode(keyval);
+  const char *name = gdk_keyval_name(keyval);
+  (void)c;
+  return callback(down, (int)code, name ? name : "", (int)character, held);
+}
+
+static gboolean key_down(GtkEventController *c, guint keyval, guint code,
+                         GdkModifierType state, gpointer callback) {
+  return key_event(c, 1, keyval, code, state, (KeyCallback)callback);
+}
+
+static void key_up(GtkEventController *c, guint keyval, guint code,
+                   GdkModifierType state, gpointer callback) {
+  key_event(c, 0, keyval, code, state, (KeyCallback)callback);
+}
+
+void ui_on_every_key(GtkWidget *window, KeyCallback callback) {
+  GtkEventController *c = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(c, GTK_PHASE_CAPTURE);
+  g_signal_connect(c, "key-pressed", G_CALLBACK(key_down), (gpointer)callback);
+  g_signal_connect(c, "key-released", G_CALLBACK(key_up), (gpointer)callback);
+  gtk_widget_add_controller(window, c);
+}
+
+/* Asks the desktop to leave its own shortcuts alone. It may refuse. */
+void ui_keep_shortcuts(GtkWindow *window, int keep) {
+  GdkSurface *s = gtk_native_get_surface(GTK_NATIVE(window));
+  if (s == NULL || !GDK_IS_TOPLEVEL(s)) return;
+  if (keep)
+    gdk_toplevel_inhibit_system_shortcuts(GDK_TOPLEVEL(s), NULL);
+  else
+    gdk_toplevel_restore_system_shortcuts(GDK_TOPLEVEL(s));
+}

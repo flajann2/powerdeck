@@ -11,7 +11,11 @@ arch=('x86_64')
 url="https://github.com/flajann2/powerdeck"
 license=('MIT')
 depends=('cairo' 'fontconfig' 'glib2' 'glibc' 'gmp' 'gtk4' 'hicolor-icon-theme'
-         'hidapi' 'librsvg' 'libwebp' 'pango' 'zeromq')
+         'hidapi' 'librsvg' 'libwebp' 'libxkbcommon' 'pango' 'wayland'
+         'zeromq')
+optdepends=('wtype: keystrokes in Hyprland and Sway'
+            'xdotool: keystrokes in X11'
+            'xorg-xprop: pages for applications in X11')
 provides=("$_name=$pkgver")
 conflicts=("$_name")
 options=('!debug' '!strip')

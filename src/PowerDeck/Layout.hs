@@ -18,6 +18,7 @@ module PowerDeck.Layout
   , looks
   , goTo
   , nextPage
+  , forApplication
   , press
   , remembered
     -- * Changing one
@@ -27,6 +28,7 @@ module PowerDeck.Layout
   , addPage
   , removePage
   , renamePage
+  , givePage
   , faceAt
   , editFace
   , chooseFace
@@ -44,7 +46,7 @@ import Control.Applicative ((<|>))
 import Data.List qualified as L
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -58,6 +60,7 @@ data Layout = Layout
   , brightnessLevel :: Int        -- ^ Percent
   , dimAfter   :: Maybe Int       -- ^ Seconds without a key press
   , dimTo      :: Int             -- ^ Percent of the normal brightness
+  , pageApps   :: Map Int Text    -- ^ Pages that belong to an application
   } deriving (Eq, Show)
 
 type Page = Map Key Button
@@ -132,6 +135,27 @@ nextPage v = maybe v (\(n, _) -> v { page = n }) (following <|> M.lookupMin ever
     everyPage = pages (layout v)
     following = M.lookupGT (page v) everyPage
 
+-- | The page that belongs to an application, if one does: because it has been
+-- given to it, or else because it is called the same. With no page for it, what
+-- is on show stays.
+forApplication :: Text -> View -> View
+forApplication app v = fromMaybe v $ do
+  let l = layout v
+      given = [n | (n, a) <- M.toList (pageApps l), sameApp a app]
+      called = [n | (n, t) <- M.toList (pageNames l), M.notMember n (pageApps l), sameApp t app]
+  n <- listToMaybe (given ++ called)
+  goTo n v
+
+-- | Applications go by names such as @firefox@, @Blender@ or @org.kde.kate@,
+-- which is also just @kate@.
+sameApp :: Text -> Text -> Bool
+sameApp a b = not (T.null x) && (x == y || final x == y || x == final y)
+  where
+    (x, y) = (T.toCaseFold (T.strip a), T.toCaseFold (T.strip b))
+    final t = case T.splitOn (T.pack ".") t of
+      parts@(_ : _ : _ : _) -> last parts
+      _ -> t
+
 press :: Key -> View -> (View, [Effect])
 press key v = case M.lookup key (current v) >>= shown of
   Nothing   -> (v, [])
@@ -155,7 +179,7 @@ remembered v = (layout v) { firstPage = page v, brightnessLevel = level v }
 blank :: Layout
 blank = Layout
   { pages = M.singleton 1 M.empty, pageNames = M.empty, firstPage = 1
-  , brightnessLevel = 80, dimAfter = Just 1800, dimTo = 10 }
+  , brightnessLevel = 80, dimAfter = Just 1800, dimTo = 10, pageApps = M.empty }
 
 emptyFace :: Face
 emptyFace = Face plain []
@@ -180,7 +204,8 @@ removePage n v
                          maybe 1 fst (M.lookupLT n left <|> M.lookupGT n left) }
   where
     gone = let w = overPages (M.delete n) v
-           in w { layout = (layout w) { pageNames = M.delete n (pageNames (layout w)) } }
+           in w { layout = (layout w) { pageNames = M.delete n (pageNames (layout w))
+                                  , pageApps = M.delete n (pageApps (layout w)) } }
     left = pages (layout gone)
 
 -- | An empty name takes it back to its number.
@@ -190,6 +215,14 @@ renamePage n name v = v { layout = l { pageNames = change (pageNames l) } }
     l = layout v
     change | T.null (T.strip name) = M.delete n
            | otherwise = M.insert n name
+
+-- | Has a page come forward with an application. Each has only one page, so any
+-- other it had loses it.
+givePage :: Int -> Maybe Text -> View -> View
+givePage n app v = v { layout = l { pageApps = maybe id (M.insert n) app (M.filterWithKey others (pageApps l)) } }
+  where
+    l = layout v
+    others m a = m /= n && maybe True (not . sameApp a) app
 
 -- | What a key on the current page shows now. Untouched keys have one empty face.
 faceAt :: Key -> View -> Face

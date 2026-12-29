@@ -7,3 +7,5 @@ Icon=de.atomlogik.PowerDeck
 StartupNotify=true
 Categories=Utility;
 Keywords=streamdeck;elgato;macro;
+# KDE lets only programs that say so type for you and see what has the focus.
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input,org_kde_plasma_window_management

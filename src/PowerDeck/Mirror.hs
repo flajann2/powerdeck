@@ -54,7 +54,7 @@ remember b = do
   replaceFile f b
 
 -- | Takes over what the old program has changed since we last wrote to it.
--- 'Nothing' if it has changed nothing. Page names are ours alone, so they stay.
+-- 'Nothing' if it has changed nothing. Page names and applications are ours alone, so they stay.
 catchUp :: Settings -> IO (Maybe Settings)
 catchUp ours = do
   home <- getHomeDirectory
@@ -76,6 +76,7 @@ merge :: Maybe Layout -> Layout -> Maybe Layout -> Layout
 merge (Just before) after (Just ours) = Layout
   { pages = M.fromList [ (n, page' n) | n <- S.toList numbers ]
   , pageNames = M.restrictKeys (pageNames ours) numbers
+  , pageApps = M.restrictKeys (pageApps ours) numbers
   , firstPage = pick firstPage, brightnessLevel = pick brightnessLevel
   , dimAfter = pick dimAfter, dimTo = pick dimTo }
   where

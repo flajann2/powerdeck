@@ -22,6 +22,7 @@ import PowerDeck.Deck
 import PowerDeck.Gallery
 import PowerDeck.HID (HIDError)
 import PowerDeck.Image
+import PowerDeck.Keystrokes
 import PowerDeck.Layout
 import PowerDeck.Model
 import PowerDeck.Protocol (Event (..))
@@ -31,7 +32,7 @@ data Notice
   = NowShowing Int
   | BadPicture String
   | CommandFailed String String
-  | NotYet Action
+  | CouldNotType String
   | NoSuch Action
   | NoBrightness String
   deriving (Eq, Show)
@@ -41,9 +42,7 @@ explain = \case
   NowShowing n        -> "Page " <> show n
   BadPicture why      -> "Cannot show a picture: " <> why
   CommandFailed c why -> "Could not run " <> c <> ": " <> why
-  NotYet (PressKeys k) -> "PowerDeck cannot press keys yet (" <> T.unpack k <> ")"
-  NotYet (TypeText _)  -> "PowerDeck cannot type text yet"
-  NotYet a            -> "Not supported yet: " <> show a
+  CouldNotType why    -> "Could not send keystrokes: " <> why
   NoSuch (GoTo n)     -> "This button goes to page " <> show n <> ", which does not exist"
   NoSuch (ShowFace n) -> "This button switches to state " <> show n <> ", which does not exist"
   NoBrightness why    -> "Could not change the brightness, carrying on without: " <> why
@@ -156,5 +155,7 @@ carryOut tell = \case
   Perform (Run c) -> launch (T.unpack c) >>= \case
     Left why -> tell (CommandFailed (T.unpack c) why)
     Right () -> pure ()
-  Perform a -> tell (NotYet a)
+  Perform (PressKeys k) -> send (tell . CouldNotType) (Keys k)
+  Perform (TypeText t)  -> send (tell . CouldNotType) (Words t)
+  Perform a -> tell (NoSuch a)
   Missing a -> tell (NoSuch a)

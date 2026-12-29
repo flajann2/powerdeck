@@ -146,6 +146,9 @@ foreign import ccall safe "g_free" c_free :: Ptr a -> IO ()
 foreign import ccall safe "g_object_unref" unref :: Object -> IO ()
 foreign import ccall safe "ui_connect" c_connect :: Object -> CString -> FunPtr a -> IO ()
 foreign import ccall safe "ui_shortcut" c_shortcut :: Object -> CString -> FunPtr (Object -> Ptr () -> Ptr () -> IO CInt) -> IO ()
+foreign import ccall safe "ui_on_every_key" c_onEveryKey :: Object -> FunPtr (CInt -> CInt -> CString -> CInt -> CInt -> IO CInt) -> IO ()
+foreign import ccall safe "ui_keep_shortcuts" c_keepShortcuts :: Object -> CInt -> IO ()
+foreign import ccall "wrapper" callKey :: (CInt -> CInt -> CString -> CInt -> CInt -> IO CInt) -> IO (FunPtr (CInt -> CInt -> CString -> CInt -> CInt -> IO CInt))
 foreign import ccall safe "ui_every" c_every :: CUInt -> FunPtr (Ptr () -> IO CInt) -> IO ()
 
 foreign import ccall "wrapper" call2 :: (Object -> Ptr () -> IO ()) -> IO (FunPtr (Object -> Ptr () -> IO ()))
@@ -187,6 +190,29 @@ on1 object signal act = string signal $ \s -> c_connect object s =<< call3 (\_ x
 -- | For keys such as @\<Control>c@, pressed while the widget has the focus.
 onKeys :: Object -> String -> IO () -> IO ()
 onKeys w keys act = string keys $ \k -> c_shortcut w k =<< callShortcut (\_ _ _ -> 1 <$ act)
+
+-- | One key, as the window gets it.
+data KeyEvent = KeyEvent
+  { goesDown :: Bool
+  , keyCode :: Int
+  , keySymbol :: String
+  , keyCharacter :: Maybe Char
+  , withControl, withAlt, withShift, withSuper :: Bool
+  }
+
+-- | Every key in the window, before anything in it sees them. True keeps it
+-- from the rest. For as long as the window lives.
+onEveryKey :: Object -> (KeyEvent -> IO Bool) -> IO ()
+onEveryKey w act = c_onEveryKey w =<< callKey (\d code name c held -> do
+  symbol <- peekCString name
+  flag <$> act KeyEvent
+    { goesDown = d /= 0, keyCode = fromIntegral code, keySymbol = symbol
+    , keyCharacter = if c == 0 then Nothing else Just (toEnum (fromIntegral c))
+    , withControl = testBit held 0, withAlt = testBit held 1, withShift = testBit held 2, withSuper = testBit held 3 })
+
+-- | Whether the window gets the keys that the desktop would act on.
+keepShortcuts :: Object -> Bool -> IO ()
+keepShortcuts w = c_keepShortcuts w . flag
 
 -- | Again and again, for as long as it says so.
 every :: Int -> IO Bool -> IO ()

@@ -19,10 +19,13 @@ import Data.Set qualified as S
 import Data.Text (isInfixOf, isSuffixOf, pack)
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
+import Network.Socket qualified as N
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory
 import System.Environment (setEnv)
 import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
+import System.FilePath ((</>))
+import System.IO (IOMode (ReadWriteMode), hClose, hFlush)
 import System.Process (readProcess)
 import System.Timeout (timeout)
 import Test.Hspec hiding (Spec)
@@ -33,11 +36,13 @@ import PowerDeck.Autostart
 import PowerDeck.Command
 import PowerDeck.Daemon
 import PowerDeck.Deck
+import PowerDeck.Focus
 import PowerDeck.Gallery
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
 import PowerDeck.Import
+import PowerDeck.Keystrokes qualified as K
 import PowerDeck.Layout
 import PowerDeck.Mirror
 import PowerDeck.Model
@@ -212,7 +217,7 @@ main = do
         first <- B.readFile old
         setEnv "STREAMDECK_UI_CONFIG" old >> setEnv "XDG_STATE_HOME" dir
         ours <- loadFrom old >>= either fail pure
-        let mine = M.adjust ((\l -> l { pageNames = M.singleton 2 "Music" }) . press' "mine") "CL01A0" ours
+        let mine = M.adjust ((\l -> l { pageNames = M.singleton 2 "Music", pageApps = M.singleton 2 "firefox" }) . press' "mine") "CL01A0" ours
         catchUp mine `shouldReturn` Nothing
         reflect mine `shouldReturn` Nothing
         B.readFile (old <> ".before-powerdeck") `shouldReturn` first
@@ -225,7 +230,7 @@ main = do
         Just both <- catchUp mine
         let l = both M.! "CL01A0"
             runs k = actions (faceAt (Key k) (open l))
-        (runs 0, runs 3, pageNames l) `shouldBe` ([Run "mine"], [Run "theirs"], M.singleton 2 "Music")
+        (runs 0, runs 3, pageNames l, pageApps l) `shouldBe` ([Run "mine"], [Run "theirs"], M.singleton 2 "Music", M.singleton 2 "firefox")
         -- And while we are not.
         Just said <- reflect mine
         said `shouldContain` "conflict"
@@ -288,11 +293,97 @@ main = do
         l <- readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts)
         map page (take 4 (iterate nextPage (open l))) `shouldBe` [1, 2, 5, 1]
 
+    describe "keystrokes" $ do
+      let tap = map (\k -> [K.Tap k])
+      it "are read as streamdeck-ui reads them" $ do
+        K.parseKeys "ctrl+c" `shouldBe` Right [[K.Hold K.Ctrl, K.Tap "c"]]
+        K.parseKeys "Ctrl + K, ctrl+plus,comma" `shouldBe`
+          Right [[K.Hold K.Ctrl, K.Tap "k"], [K.Hold K.Ctrl, K.Tap "plus"], [K.Tap "comma"]]
+        K.parseKeys "enter,esc,pageup,f12,numpad_3,media_play_pause,/,\228" `shouldBe`
+          Right (tap ["Return", "Escape", "Prior", "F12", "KP_3", "XF86AudioPlay", "slash", "U00E4"])
+        K.parseKeys "a,delay,delay 2.5,delay.1,b" `shouldBe`
+          Right [[K.Tap "a"], [K.Pause 500], [K.Pause 2500], [K.Pause 100], [K.Tap "b"]]
+        K.parseKeys " , " `shouldBe` Right []
+      it "mean with Shift what a keyboard makes of it" $ do
+        K.parseKeys "shift+h,ctrl+shift+1,shift+!,shift+left" `shouldBe`
+          Right [ [K.Hold K.Shift, K.Tap "H"], [K.Hold K.Ctrl, K.Hold K.Shift, K.Tap "exclam"]
+                , [K.Hold K.Shift, K.Tap "exclam"], [K.Hold K.Shift, K.Tap "Left"] ]
+      it "say which key does not exist" $ do
+        K.parseKeys "ctrl+foo" `shouldBe` Left "there is no key called foo"
+        K.parseKeys "delay-1" `shouldBe` Left "-1 is not a number of seconds"
+        K.parseKeys "-x" `shouldBe` Left "there is no key called -x"
+      it "are recorded once each, however long they are held" $ do
+        let play = snd . Data.List.mapAccumL (flip K.record) K.idle
+            down n k c = K.Pressed n k c
+            up = K.Released
+            got ts = [t | Just t <- play ts]
+        got [ down 37 "Control_L" Nothing [], down 50 "Shift_L" Nothing [K.Ctrl]
+            , down 28 "T" (Just 'T') [K.Ctrl, K.Shift], down 28 "T" (Just 'T') [K.Ctrl, K.Shift]
+            , up 28, up 50, up 37, down 43 "h" (Just 'h') [], up 43 ] `shouldBe` ["ctrl+shift+t", "h"]
+        got [down 133 "Super_L" Nothing [], up 133] `shouldBe` ["super"]
+        got [down 10 "exclam" (Just '!') [K.Shift], down 23 "ISO_Left_Tab" Nothing [K.Shift]] `shouldBe` ["shift+!", "shift+tab"]
+        got [down 1 "comma" (Just ',') [], down 2 "plus" (Just '+') [], down 3 "space" (Just ' ') [], down 4 "Return" (Just '\r') []]
+          `shouldBe` ["comma", "plus", "space", "enter"]
+        got [down 24 "at" (Just '@') [K.AltGr], down 81 "KP_9" (Just '9') []] `shouldBe` ["@", "kp9"]
+      it "can all be sent once recorded" $
+        forM_ (map (: []) ['!' .. '~'] ++ ["\228", "\1078"]) $ \c ->
+          K.parseKeys (K.keyName "some_key" (Just (head c))) `shouldSatisfy` either (const False) ((== 1) . length)
+      it "are held and let go in order, and text stays off the command line" $ do
+        K.commands K.Wtype (K.Keys "ctrl+c") `shouldBe`
+          Right [(["-M", "ctrl", "-P", "c", "-s", "30", "-p", "c", "-m", "ctrl", "-s", "20"], "")]
+        K.commands K.Xdotool (K.Keys "ctrl+c") `shouldBe`
+          Right [(["keydown", "Control_L", "keydown", "c", "sleep", "0.030", "keyup", "c", "keyup", "Control_L", "sleep", "0.020"], "")]
+        K.commands K.Wtype (K.Keys "super") `shouldBe` Right [(["-P", "Super_L", "-s", "30", "-p", "Super_L", "-s", "20"], "")]
+        forM_ [K.Wtype, K.Xdotool] $ \t -> case K.commands t (K.Words "secret") of
+          Right [(args, input)] -> ("secret" `elem` args, input) `shouldBe` (False, "secret")
+          other -> expectationFailure (show other)
+
+    describe "pages for applications" $ do
+      let v0 = renamePage 3 "Kate" (addPage (addPage (open blank))) `at` 1
+          at v n = v { page = n }
+          v1 = givePage 2 (Just "firefox") v0
+      it "come forward with them, or by their name" $ do
+        map (\a -> page (forApplication a v1)) ["Firefox", "org.mozilla.firefox", "org.kde.kate", "kitty", ""] `shouldBe` [2, 2, 3, 1, 1]
+        page (forApplication "kitty" (v1 `at` 3)) `shouldBe` 3
+      it "are one for each application" $ do
+        pageApps (layout (givePage 1 (Just "Firefox") v1)) `shouldBe` M.fromList [(1, "Firefox")]
+        pageApps (layout (givePage 2 Nothing v1)) `shouldBe` M.empty
+        pageApps (layout (removePage 2 v1)) `shouldBe` M.empty
+      it "are kept in the settings" $
+        decodeSettings (encodeSettings (M.singleton "A" (layout v1))) `shouldBe` Right (M.singleton "A" (layout v1))
+      it "follow what each desktop says" $ do
+        map hyprlandEvent ["activewindow>>firefox,A, title", "activewindow>>,", "activewindowv2>>55", "workspace>>2"]
+          `shouldBe` [Just "firefox", Nothing, Nothing, Nothing]
+        swayEvent "{\"change\":\"focus\",\"container\":{\"app_id\":\"foot\"}}" `shouldBe` Just "foot"
+        swayEvent "{\"change\":\"focus\",\"container\":{\"app_id\":null,\"window_properties\":{\"class\":\"XTerm\"}}}" `shouldBe` Just "XTerm"
+        swayEvent "{\"change\":\"title\",\"container\":{\"app_id\":\"foot\"}}" `shouldBe` Nothing
+        x11Class "WM_CLASS(STRING) = \"xterm\", \"XTerm\"\n" `shouldBe` Just "XTerm"
+        x11Class "WM_CLASS:  not found.\n" `shouldBe` Nothing
+      it "listen to Hyprland's sockets" $ do
+        folder <- (</> "powerdeck-hypr") <$> getTemporaryDirectory
+        createDirectoryIfMissing True folder
+        let serving name act = do
+              let path = folder </> name
+              removePathForcibly path
+              s <- N.socket N.AF_UNIX N.Stream N.defaultProtocol
+              N.bind s (N.SockAddrUnix path) >> N.listen s 1
+              forkIO (N.accept s >>= \(c, _) -> N.socketToHandle c ReadWriteMode >>= act)
+        heard <- newTChanIO
+        _ <- serving ".socket.sock" $ \h -> do
+          asked <- B.hGet h 14
+          when (asked == "j/activewindow") $ B.hPut h "{\"class\": \"kitty\", \"title\": \"x\"}"
+          hClose h
+        _ <- serving ".socket2.sock" $ \h ->
+          B.hPut h "workspace>>2\nactivewindow>>kitty,x\nactivewindow>>firefox,Hi, there\nactivewindow>>,\nactivewindow>>firefox,Other\nactivewindow>>kitty,x\n" >> hFlush h >> threadDelay 3000000
+        race_ (watchFocus (Hyprland folder) (atomically . writeTChan heard)) $ do
+          got <- timeout 2000000 (replicateM 3 (atomically (readTChan heard)))
+          got `shouldBe` Just ["kitty", "firefox", "kitty"]
+
     describe "serving a layout" $ do
       let say t = plain { label = Just (Label t "" 14 (PixelRGB8 255 255 255) Centred Middle) }
           button t as = Button 1 (M.singleton 1 (Face (say t) as))
-          two dim = (\ps -> Layout ps M.empty) (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
-                                       , (2, M.fromList [(Key 3, button "back" [GoTo 1])]) ]) 1 80 dim 10
+          two dim = (\ps d t -> Layout ps M.empty 1 80 d t M.empty) (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
+                                       , (2, M.fromList [(Key 3, button "back" [GoTo 1])]) ]) dim 10
           down k = Just (B.pack ([1, 0, 15, 0] ++ [if i == k then 1 else 0 | i <- [0 .. 14 :: Int]]))
           up = down (-1)
           keysSent = fmap (map (fromIntegral . fst) . images)
@@ -364,7 +455,7 @@ main = do
       it "keeps the picture up, and reads it once, while its label is typed" $ do
         g <- newGallery 1 72 (\_ film -> pure film)
         let l t = plain { icon = Just (fixture "moving.webp"), label = (\x -> Label x "" 14 (PixelRGB8 255 255 255) Centred Middle) <$> t }
-            lettered t = Layout (M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face (l t) []))))) M.empty 1 80 Nothing 10
+            lettered t = Layout (M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face (l t) []))))) M.empty 1 80 Nothing 10 M.empty
         a <- art g (l Nothing) >>= wait
         b <- art g (l (Just "Hi")) >>= wait
         (map frameMillis (toList (frames a)) == map frameMillis (toList (frames b)), a == b) `shouldBe` (True, False)

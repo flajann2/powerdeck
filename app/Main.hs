@@ -2,6 +2,7 @@ module Main (main) where
 
 import Codec.Picture
 import Control.Concurrent (forkIO)
+import Control.Concurrent.Async (withAsync)
 import Control.Concurrent.STM
 import Control.Exception (Exception (..), IOException, SomeAsyncException, SomeException, catch, throwIO, try)
 import Control.Monad (forM_, forever, when)
@@ -20,6 +21,7 @@ import Text.Read (readMaybe)
 
 import PowerDeck
 import PowerDeck.Daemon
+import PowerDeck.Focus
 import PowerDeck.Image (Animation (..), Frame (..), Native (..), drawLook)
 import PowerDeck.Image.Cairo (Label (..))
 import PowerDeck.Layout
@@ -112,7 +114,9 @@ runDeckFrom o = do
       putStrLn "Enter shows the next page, a number shows that page, Ctrl-C stops."
       view <- newTVarIO (open l) { page = start }
       _ <- forkIO (typed view)
-      serve (putStrLn . explain) view deck
+      desktop <- findDesktop
+      let following = maybe id (\d act -> withAsync (watchFocus d (atomically . modifyTVar' view . forApplication)) (const act)) desktop
+      following (serve (putStrLn . explain) view deck)
     typed view = do
       line <- try getLine
       case line of
@@ -132,7 +136,8 @@ listPages o = do
               <> show (firstPage l) <> ", brightness " <> show (brightnessLevel l) <> "%")
     forM_ (M.toList (pages l)) $ \(n, p) -> do
       let used = M.filter (any inUse . faces) p
-      putStrLn ("\nPage " <> show n <> maybe "" ((": " <>) . T.unpack) (M.lookup n (pageNames l)) <> if M.null used then " (empty)" else "")
+      putStrLn ("\nPage " <> show n <> maybe "" ((": " <>) . T.unpack) (M.lookup n (pageNames l))
+        <> maybe "" (\a -> ", for " <> T.unpack a) (M.lookup n (pageApps l)) <> if M.null used then " (empty)" else "")
       forM_ (M.toList used) $ \(k, b) -> forM_ (M.toList (M.filter inUse (faces b))) $ \(s, f) ->
         putStrLn ("  key " <> show k <> (if M.size (faces b) > 1 then ", state " <> show s else "") <> ": " <> summary f)
       forM_ (pictures o) $ \dir -> do
@@ -151,8 +156,8 @@ summary (Face l as) = intercalate " | " (concat
   , [ takeFileName i | Just i <- [icon l] ]
   , map (\case
       Run c       -> "runs " <> T.unpack c
-      PressKeys k -> "presses " <> T.unpack k <> " (not supported yet)"
-      TypeText _  -> "types text (not supported yet)"
+      PressKeys k -> "presses " <> T.unpack k
+      TypeText _  -> "types text"
       Brighten n  -> "brightness " <> (if n > 0 then "+" else "") <> show n
       GoTo n      -> "goes to page " <> show n
       ShowFace n  -> "switches to state " <> show n) as ])

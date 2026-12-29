@@ -85,6 +85,7 @@ deck button = withObject "deck" $ \o -> do
     , brightnessLevel = level'
     , dimAfter = if after > 0 then Just after else Nothing
     , dimTo = dim
+    , pageApps = M.empty
     }
 
 single, multi :: Value -> Parser Button

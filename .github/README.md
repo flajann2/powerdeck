@@ -26,6 +26,8 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Pages**, as many as you like, each with a name, and keys that lead to them.
 - **States**: a key can have several, each with its own look and actions, such as a microphone switch that turns red. "Switch to" says which comes next.
 - **Commands**: a key runs any program, and leaves it running on its own. For shell things such as pipes, use `sh -c '…'` or `fish -c "…"`.
+- **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus.
+- **A page for each application**, which comes forward when that application gets the focus. See "Keystrokes, and pages for applications" below.
 - **Brightness** from a key or the window, and dimming when you are away.
 
 ### In the window
@@ -33,6 +35,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - Shows the deck as it is, animations included. Turn a page on either and the other follows. Changes appear on the deck as you type.
 - **Copy and paste keys**, to any page or deck, with their picture, label, actions and every state: Ctrl+C and Ctrl+V, or the buttons beside the deck. Pasting replaces what was there, and Undo brings it back.
 - Drag a key onto another to swap them. Drop a picture file on a key.
+- **Record** keystrokes by pressing them.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck.
 
@@ -48,7 +51,6 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 
 ### Not yet
 
-- Pressing keys and typing text. Imported buttons keep these, and say so.
 - Animated PNG, which shows as a still.
 - Plugins that change a key's label or picture.
 - The rest of the plan, under Architecture below.
@@ -143,6 +145,43 @@ To stop PowerDeck, use Quit in the icon's menu or in the window's Deck menu.
 
 If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks get stuck like that when a program using them is killed outright.
 
+## Keystrokes, and pages for applications
+
+### Keystrokes
+
+Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
+
+| Written         | Means                                           |
+|-----------------|-------------------------------------------------|
+| `ctrl+shift+t`  | held together                                   |
+| `ctrl+k,ctrl+c` | one after the other                             |
+| `a,delay 2,b`   | with two seconds between; `delay` alone is half |
+| `plus`, `comma` | those two keys                                  |
+| `super`         | a modifier pressed by itself                    |
+
+"Type text" is for whole phrases. It is typed as it is, line breaks included. It is also saved as it is, readable, so it is no place for a password.
+
+While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If it does not, write those by hand.
+
+### Pages for applications
+
+Name a page after an application, or choose the application under the page's name. When it gets the focus, its page comes forward, on the deck and in the window. An application is there to choose once you have used it while PowerDeck was running. Going to one without a page changes nothing.
+
+### Where this works
+
+| Desktop         | Keystrokes with | Focus from |
+|-----------------|-----------------|------------|
+| Hyprland        | `wtype`         | Hyprland   |
+| Sway            | `wtype`         | `swaymsg`  |
+| KDE, on Wayland | KDE itself      | KDE itself |
+| X11             | `xdotool`       | `xprop`    |
+
+So on Hyprland, install one more thing: `aura -S wtype`. On X11, that is `aura -S xdotool xorg-xprop`. None of it needs a udev rule or special rights.
+
+- Keys are sent by what they give, not by where they are, so it does not matter which keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there it is always the first layout, and what that lacks cannot be typed.
+- KDE may let only an installed PowerDeck do this, because it goes by the launcher entry. The window does it there, `powerdeck run` may not.
+- GNOME on Wayland offers neither, and the Flatpak cannot do it in KDE.
+
 ## Coming from streamdeck-ui
 
 PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui or streamdeck-linux-gui. Its own settings are in `~/.config/powerdeck/settings.json`, but changes are worked into the old file too, so you can go back and forth.
@@ -150,7 +189,7 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 - Only what you changed is changed there, and the file as it was is kept, with `.before-powerdeck` on the end.
 - What the old program changes is taken over when PowerDeck next starts.
 - Use one at a time. If both change the file at once, PowerDeck's version wins and the other is kept with `.conflict` on the end.
-- The old program has no page names, so those are in PowerDeck's file only.
+- The old program has no page names, and no pages for applications, so those are in PowerDeck's file only.
 
 ## Plugins
 
@@ -239,6 +278,15 @@ opens decks as they come, each with its own view.
 
 `Plugins`  
 the router that plugins connect to, if built with it.
+
+`Keystrokes`  
+reads, records and sends keys and text.
+
+`Focus`  
+says which application has the focus, on each desktop.
+
+`KDE`  
+does both in KDE's Wayland session, with `cbits/kde.c`.
 
 `Settings`  
 PowerDeck's own file, readable JSON.

@@ -10,7 +10,11 @@ license=('MIT')
 # Haskell libraries are linked statically (needs ghc-static), so updates to
 # Arch's dynamic ghc-libs can't break it. C libraries stay dynamic.
 depends=('cairo' 'fontconfig' 'glib2' 'glibc' 'gmp' 'gtk4' 'hicolor-icon-theme'
-         'hidapi' 'librsvg' 'libwebp' 'pango' 'zeromq')
+         'hidapi' 'librsvg' 'libwebp' 'libxkbcommon' 'pango' 'wayland'
+         'zeromq')
+optdepends=('wtype: keystrokes in Hyprland and Sway'
+            'xdotool: keystrokes in X11'
+            'xorg-xprop: pages for applications in X11')
 makedepends=('ghc' 'ghc-static' 'cabal-install')
 # GHC binaries carry no debug info: a -debug package would be empty.
 options=('!debug')

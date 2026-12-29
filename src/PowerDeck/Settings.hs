@@ -114,6 +114,7 @@ fromLayout l = object
   ]
   where onePage n p = object (catMaybes
           [ ("name" .=) <$> M.lookup n (pageNames l)
+          , ("application" .=) <$> M.lookup n (pageApps l)
           , Just ("buttons" .= M.map fromButton (M.mapKeysMonotonic (\(Key k) -> k) p)) ])
 
 fromButton :: Button -> Value
@@ -160,12 +161,13 @@ toLayout :: Value -> Parser Layout
 toLayout = withObject "deck" $ \o -> do
   ps <- o .: "pages" :: Parser (Map Int Value)
   when (M.null ps) $ fail "a deck needs at least one page"
-  both <- traverse (withObject "page" $ \p -> (,) <$> p .:? "name" <*> (traverse toButton =<< p .:? "buttons" .!= M.empty)) ps
-  Layout (M.mapKeysMonotonic Key . snd <$> both) (M.mapMaybe fst both)
+  both <- traverse (withObject "page" $ \p -> (,,) <$> p .:? "name" <*> p .:? "application" <*> (traverse toButton =<< p .:? "buttons" .!= M.empty)) ps
+  Layout ((\(_, _, bs) -> M.mapKeysMonotonic Key bs) <$> both) (M.mapMaybe (\(name', _, _) -> name') both)
     <$> o .:? "first_page" .!= 1
     <*> o .:? "brightness" .!= brightnessLevel blank
     <*> o .:? "dim_after_seconds"
     <*> o .:? "dim_to_percent" .!= dimTo blank
+    <*> pure (M.mapMaybe (\(_, app, _) -> app) both)
 
 toButton :: Value -> Parser Button
 toButton = withObject "button" $ \o -> do

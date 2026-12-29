@@ -94,7 +94,7 @@ version: ## Print the version from the .cabal file
 	@echo $(VERSION)
 
 deps: ## Install what it needs to build and run (Arch, via aura)
-	aura -S --needed gtk4 hidapi libwebp pango librsvg cabal-install pandoc namcap github-cli
+	aura -S --needed gtk4 hidapi libwebp pango librsvg wayland libxkbcommon wtype cabal-install pandoc namcap github-cli
 
 # --------------------------------------------------------------- build -------
 

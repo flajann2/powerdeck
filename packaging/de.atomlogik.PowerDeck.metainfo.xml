@@ -17,6 +17,8 @@
     <ul>
       <li>Animated WebP and GIF pictures on the keys, and SVG, PNG and JPEG</li>
       <li>Buttons that run commands, change page or set the brightness</li>
+      <li>Buttons that press keys and type text in other applications</li>
+      <li>A page for each application, which comes forward with it</li>
       <li>Buttons with several states, such as a microphone switch</li>
       <li>Drag keys to swap them, and undo anything</li>
       <li>Carries on in the background, with an icon in the status bar</li>
@@ -51,6 +53,7 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.4.0" date="2026-12-29"/>
     <release version="0.1.3.0" date="2026-12-29"/>
     <release version="0.1.2.0" date="2026-12-28"/>
     <release version="0.1.0.1" date="2026-12-20"/>

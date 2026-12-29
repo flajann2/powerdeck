@@ -17,7 +17,7 @@ import Control.Exception
 import Control.Monad
 import Data.Foldable (toList)
 import Data.IORef
-import Data.List (elemIndex, find)
+import Data.List (elemIndex, find, partition)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set qualified as S
@@ -37,9 +37,11 @@ import Gtk
 import Icon
 import PowerDeck.Autostart
 import PowerDeck.Daemon
+import PowerDeck.Focus
 import PowerDeck.Gallery
 import PowerDeck.Image
 import PowerDeck.Image.Cairo
+import PowerDeck.Keystrokes
 import PowerDeck.Layout
 import PowerDeck.Mirror
 import PowerDeck.Model
@@ -91,7 +93,7 @@ start showIt = do
         every 500 refresh
   code <- runApplication "de.atomlogik.PowerDeck" showIt startup activate $ \run -> do
     w <- readIORef works
-    withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ ->
+    withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ -> withAsync (attention w) $ \_ ->
       withPlugins (complain (news w) . T.pack) (station w) run
         `finally` finish w
   when (code /= 0) $ exitWith (ExitFailure code)
@@ -101,10 +103,23 @@ data Works = Works
   { station :: Station
   , news    :: TVar (Maybe Text)
   , leaving :: TVar Bool
+  , desktop :: Maybe Desktop         -- ^ One that says what has the focus
+  , used    :: TVar (S.Set Text)     -- ^ Applications that have had the focus
   , tell    :: Notice -> IO ()
   , keep    :: IO ()          -- ^ Saves changes, for as long as it runs
   , finish  :: IO ()          -- ^ Saves what was changed in the last moment
   }
+
+-- | Brings each application's page forward along with it.
+attention :: Works -> IO ()
+attention w = forM_ (desktop w) $ \d -> watchFocus d $ \app ->
+  unless (app `elem` ourselves) $ atomically $ do
+    modifyTVar' (used w) (S.insert app)
+    follow (station w) app
+
+-- | What desktops call this window.
+ourselves :: [Text]
+ourselves = ["de.atomlogik.PowerDeck", "powerdeck-ui", "Powerdeck-ui"]
 
 prepare :: IO Works
 prepare = do
@@ -117,6 +132,8 @@ prepare = do
   let settings = fromMaybe saved fresh
   decksNow <- newStation settings
   over <- newTVarIO False
+  desktop' <- findDesktop
+  apps <- newTVarIO S.empty
   said <- newTVarIO $ case (problem, source) of
     (Just why, _) -> Just ("Your settings could not be read, so nothing will be saved. " <> T.pack why)
     (_, OldProgram f) -> Just (T.pack ("These pages come from " <> takeFileName f
@@ -128,7 +145,7 @@ prepare = do
   forM_ [sigINT, sigTERM, sigHUP] $ \s ->
     installHandler s (Catch (atomically (writeTVar over True))) Nothing
   pure Works
-    { station = decksNow, news = said, leaving = over
+    { station = decksNow, news = said, leaving = over, desktop = desktop', used = apps
     , tell = \case
         NowShowing _ -> pure ()
         n -> complain said (T.pack (explain n))
@@ -155,7 +172,7 @@ keepSaved :: FilePath -> Station -> Settings -> (Text -> IO ()) -> IO a
 keepSaved path station = go
   where
     go saved say = do
-      _ <- atomically $ settingsNow station >>= \s -> check (s /= saved)
+      _ <- atomically $ settingsNow station >>= \s -> check (unturned s /= unturned saved)
       threadDelay 500000
       s <- atomically (settingsNow station)
       try (save path s) >>= \case
@@ -163,6 +180,9 @@ keepSaved path station = go
         Right () -> pure ()
       inStep s say
       go s say
+    -- Pages turn with every change of application. Where they were left is saved
+    -- along with the next real change, or at the end.
+    unturned = M.map (\l -> l { firstPage = 1 })
 
 -- What is on show ---------------------------------------------------------------
 
@@ -177,6 +197,7 @@ data Scene = Scene
   , newsNow  :: Maybe Text
   , undoNow  :: Maybe Text
   , copyNow  :: Maybe Button         -- ^ The key last copied
+  , appsNow  :: [Text]               -- ^ Applications to choose from
   } deriving Eq
 
 -- | A look ready for the screen: each frame with the time it ends, and what
@@ -211,7 +232,7 @@ style = unlines
 
 -- | Makes the window. The result shows it again once it has been closed.
 build :: Works -> Object -> IO (IO ())
-build Works { station, news, leaving, tell } app = do
+build Works { station, news, leaving, tell, desktop, used } app = do
   css style
   window <- applicationWindow app
   windowTitle window "PowerDeck"
@@ -228,8 +249,8 @@ build Works { station, news, leaving, tell } app = do
   before   <- newIORef Nothing
 
   let scene = do
-        (known, here, why, said) <- atomically $ (,,,) <$> readTVar (views station)
-          <*> readTVar (attached station) <*> readTVar (trouble station) <*> readTVar news
+        (known, here, why, said, seen) <- atomically $ (,,,,) <$> readTVar (views station)
+          <*> readTVar (attached station) <*> readTVar (trouble station) <*> readTVar news <*> readTVar used
         wanted <- readIORef picked
         let first' = fromMaybe "" (listToMaybe (M.keys here ++ M.keys known))
             serial = case wanted of { Just d | M.member d known -> d; _ -> first' }
@@ -244,7 +265,7 @@ build Works { station, news, leaving, tell } app = do
           , live = M.member serial here, viewNow = view
           , keyNow = if key `elem` allKeys spec then key else Key 0
           , newsNow = maybe said (Just . T.pack) why, undoNow = undo
-          , copyNow = held }
+          , copyNow = held, appsNow = S.toList seen }
 
       alter f = do
         s <- scene
@@ -340,6 +361,15 @@ build Works { station, news, leaving, tell } app = do
   styled ["page-name"] pageName
   on pageName "changed" $ getText pageName >>= \t ->
     edit "page name" (\s -> renamePage (page (viewNow s)) t)
+  belongs <- dropDown []
+  tooltip belongs "When this application gets the focus, this page comes forward. Use an application once and it appears here."
+  on1 belongs "notify::selected" $ \_ -> unlessFilling $ do
+    s <- scene
+    n <- getChoice belongs
+    forM_ (listToMaybe (drop n (owners s))) $ \(a, _) -> edit "application" (\s' -> givePage (page (viewNow s')) a)
+  belongsRow <- row 10 [text "Comes forward with", pure belongs]
+  centred belongsRow
+  visible belongsRow (isJust desktop)
   keys <- grid
   gridGaps keys 14
   styled ["deck"] keys
@@ -348,7 +378,7 @@ build Works { station, news, leaving, tell } app = do
   explained <- text "Click a key to change it. Drag one onto another to swap them, or drop a picture file on it. Ctrl+C copies a key and Ctrl+V pastes it, on any page."
   styled ["quiet"] explained
   wrapping 60 explained
-  centre <- column 18 [pure pageName, pure keys, pure explained]
+  centre <- column 18 [pure pageName, pure belongsRow, pure keys, pure explained]
   centred centre
   expandX centre
   expandY centre
@@ -413,6 +443,48 @@ build Works { station, news, leaving, tell } app = do
   with' "Command, such as  fish -c \"translate\"" (c_placeholder command)
   on command "changed" $ getText command >>= \t -> onFace "command" $
     setAction (\case { Run _ -> True; _ -> False }) (if T.null (T.strip t) then Nothing else Just (Run t))
+  strokes <- entry
+  with' "Keys, such as  ctrl+shift+t" (c_placeholder strokes)
+  tooltip strokes "Pressed in the application that has the focus. Plus holds keys together, a comma puts one after the other, and  delay 2  waits two seconds."
+  expandX strokes
+  let setKeys t = onFace "keys" (setAction (\case { PressKeys _ -> True; _ -> False })
+        (if T.null (T.strip t) then Nothing else Just (PressKeys t)))
+  on strokes "changed" $ getText strokes >>= setKeys
+  recordButton <- textButton "Record"
+  tooltip recordButton "Press the keys instead of writing them"
+  recording <- newIORef Nothing        -- the keys down, and what is written so far
+  recordHint <- hint "Every key you press is written down, until you click Stop."
+  visible recordHint False
+  let recordFrom is = do
+        writeIORef recording is
+        keepShortcuts window (isJust is)
+        setButtonText recordButton (if isJust is then "Stop" else "Record")
+        setClass recordButton "destructive-action" (isJust is)
+        visible recordHint (isJust is)
+        sensitive strokes (not (isJust is))
+      stopRecording = readIORef recording >>= \r -> when (isJust r) (recordFrom Nothing)
+  on recordButton "clicked" $ readIORef recording >>= \case
+    Nothing -> recordFrom (Just (idle, []))
+    Just _  -> recordFrom Nothing
+  onEveryKey window $ \e -> readIORef recording >>= \case
+    Nothing -> pure False
+    Just (r, sofar) -> do
+      let held = [m | (m, True) <- [(Ctrl, withControl e), (Alt, withAlt e), (Shift, withShift e), (Super, withSuper e)]]
+          (r', new) = record (if goesDown e then Pressed (keyCode e) (keySymbol e) (keyCharacter e) held
+                              else Released (keyCode e)) r
+          written = sofar ++ toList new
+      writeIORef recording (Just (r', written))
+      forM_ new $ \_ -> setKeys (T.intercalate "," written)
+      pure True
+  strokesRow <- row 6 [pure strokes, pure recordButton]
+  typedView <- textView
+  c_acceptsTab typedView 0
+  styled ["field"] typedView
+  request (-1) 54 typedView
+  tooltip typedView "Typed as it is, line breaks included, in the application that has the focus"
+  typedBuffer <- textBuffer typedView
+  on typedBuffer "changed" $ getBuffer typedBuffer >>= \t -> onFace "text to type" $
+    setAction (\case { TypeText _ -> True; _ -> False }) (if T.null t then Nothing else Just (TypeText t))
   leadsTo <- dropDown []
   expandX leadsTo
   on1 leadsTo "notify::selected" $ \_ -> unlessFilling $ do
@@ -441,7 +513,11 @@ build Works { station, news, leaving, tell } app = do
     known <- readTVarIO (views station)
     forM_ (M.lookup (deckNow s) known) $ \v -> do
       effects <- atomically (stateTVar v ((\(a, b) -> (b, a)) . press (keyNow s)))
-      mapM_ (carryOut tell) effects
+      -- The focus is here now, so this is where the keys would go.
+      let (typing', others) = partition (\case { Perform (PressKeys _) -> True; Perform (TypeText _) -> True; _ -> False }) effects
+      mapM_ (carryOut tell) others
+      unless (null typing') $ complain news
+        "Keystrokes go to the application that has the focus, and now that is PowerDeck. To try them, press the key on the deck."
   clear <- textButton "Clear Key"
   on clear "clicked" $ editKey "cleared key" clearButton
   copyIt <- textButton "Copy Key"
@@ -457,7 +533,10 @@ build Works { station, news, leaving, tell } app = do
     [ pure keyTitle, pure copyRow, pure faceRow
     , heading' "Picture", pure pictureRow, pure pictureWrong, pure paperRow
     , heading' "Label", pure labelView, pure fontRow, pure placeRow
-    , heading' "When pressed", pure command, pure leadsRow, pure brighterRow, pure becomesRow, pure unable
+    , heading' "When pressed", pure command
+    , heading' "Send keystrokes", pure strokesRow, pure recordHint, pure unable
+    , heading' "Type text", pure typedView
+    , heading' "On the deck", pure leadsRow, pure brighterRow, pure becomesRow
     , pure finalRow ]
   styled ["field"] fields
   editor <- scrolling fields
@@ -586,6 +665,11 @@ build Works { station, news, leaving, tell } app = do
           with' ("Page " <> T.pack (show (page v))) (c_placeholder pageName)
           put getText setText pageName (named s)
 
+        when (differs owners || differs (page . viewNow) || differs deckNow) $ do
+          setChoices belongs (map snd (owners s))
+          setChoice belongs (fromMaybe 0 (elemIndex (M.lookup (page v) (pageApps l)) (map fst (owners s))))
+        when (differs keyNow || differs (page . viewNow) || differs deckNow) stopRecording
+
         when (differs keyNow || differs specNow || differs deckNow) $ readIORef cells >>= mapM_ (\c ->
           setClass (cellButton c) "selected" (cellKey c == keyNow s))
         when (differs keyNow || differs (page . viewNow) || differs titles) $
@@ -631,10 +715,12 @@ build Works { station, news, leaving, tell } app = do
           setChoice becomes (fromMaybe 0 (elemIndex (action (\case { ShowFace n -> Just n; _ -> Nothing }))
                                                      (Nothing : map Just (faceNumbers s))))
           visible becomesRow (length (faceNumbers s) > 1)
-          let cannot = [ "press " <> k | PressKeys k <- actions face ] ++ [ "type text" | TypeText _ <- actions face ]
-          visible unable (not (null cannot))
-          setLabel unable ("This key is also meant to " <> T.intercalate " and " cannot
-            <> ". PowerDeck cannot do that yet, but keeps it.")
+          let pressed = fromMaybe "" (action (\case { PressKeys k -> Just k; _ -> Nothing }))
+              wrongKeys = either Just (const Nothing) (parseKeys pressed)
+          put getText setText strokes pressed
+          put getBuffer setBuffer typedBuffer (fromMaybe "" (action (\case { TypeText t -> Just t; _ -> Nothing })))
+          visible unable (isJust wrongKeys)
+          forM_ wrongKeys $ \why -> setLabel unable ("These cannot be sent: " <> T.pack why <> ".")
           sensitive clear (face /= emptyFace)
           sensitive copyIt (isJust (buttonAt (keyNow s) v))
           sensitive tryIt (not (null (actions face)))
@@ -681,6 +767,7 @@ build Works { station, news, leaving, tell } app = do
 
   -- Closed, the window costs nothing: no timer, and no pictures kept.
   hidesOnClose window $ do
+    stopRecording
     scene >>= startAfresh . specNow
     readIORef cells >>= mapM_ (\c -> writeIORef (cellShows c) nullPtr)
     seen <- trayShown
@@ -722,6 +809,11 @@ destinations s = (Nothing, "Stay here") : [(Just n, pageTitle l n) | n <- M.keys
      | GoTo n <- actions (faceAt (keyNow s) (viewNow s)), M.notMember n (pages l) ]
   where l = layout (viewNow s)
 
+-- | What the page on show can come forward with. An application that has not been
+-- used yet is still listed if the page is its own.
+owners :: Scene -> [(Maybe Text, Text)]
+owners s = (Nothing, "An application called the same") : [(Just a, a) | a <- S.toList (S.fromList (appsNow s ++ M.elems (pageApps (layout (viewNow s)))))]
+
 -- | Replaces the one action of a kind, keeping the order they run in.
 setAction :: (Action -> Bool) -> Maybe Action -> Face -> Face
 setAction kind new f = f { actions = sorted (maybe id (:) new (filter (not . kind) (actions f))) }
@@ -732,7 +824,7 @@ setAction kind new f = f { actions = sorted (maybe id (:) new (filter (not . kin
 describe :: Key -> Face -> Text
 describe (Key k) f = T.intercalate "\n" $ ("Key " <> T.pack (show (k + 1))) :
   [T.unwords (T.lines (labelText l)) | Just l <- [label (look f)]] ++
-  [c | Run c <- actions f]
+  concat [case a of { Run c -> [c]; PressKeys ks -> [ks]; TypeText t -> [T.unwords (T.lines (middle 40 t))]; _ -> [] } | a <- actions f]
 
 middle :: Int -> Text -> Text
 middle n t | T.length t <= n = t

@@ -41,7 +41,14 @@ overrides:
       - librsvg2-2
       - libwebp7
       - libwebpdemux2
+      - libwayland-client0
+      - libxkbcommon0
       - hicolor-icon-theme
+    # What sends keystrokes, and says what has the focus
+    recommends:
+      - wtype
+      - xdotool
+      - x11-utils
   # By library rather than by package, whose names differ between distributions.
   rpm:
     depends:
@@ -59,4 +66,10 @@ overrides:
       - librsvg-2.so.2()(64bit)
       - libwebp.so.7()(64bit)
       - libwebpdemux.so.2()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
       - hicolor-icon-theme
+    recommends:
+      - wtype
+      - xdotool
+      - xprop

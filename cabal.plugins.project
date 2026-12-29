@@ -1,6 +1,7 @@
 -- PowerDeck with plugins: cabal build all --project-file=cabal.plugins.project
 --
--- Apart, because Postillon is not on Hackage yet and needs GHC 9.14.
+-- Apart, because Postillon is not on Hackage yet. The AUR package takes the
+-- version from here too: make aur-prepare copies it to the PKGBUILD.
 packages: .
 
 package powerdeck
@@ -9,4 +10,4 @@ package powerdeck
 source-repository-package
   type:     git
   location: https://github.com/flajann2/postillon
-  tag:      91ff8f88c016f9f94fbd015f4e4588cdd2fd434b
+  tag:      v0.1.0.1

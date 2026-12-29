@@ -81,6 +81,8 @@ jobs:
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
           git config --global --add safe.directory "$PWD"
           make dist metainfo-check
+          # Or makepkg would download the last release and build that.
+          sed -i "s/^pkgver=.*/pkgver=$(make -s version)/" packaging/aur/*/PKGBUILD
           mkdir /tmp/pkg
           cp packaging/aur/powerdeck/PKGBUILD dist/*.tar.gz /tmp/pkg/
           chown -R builder /tmp/pkg
@@ -94,6 +96,7 @@ jobs:
           grep ExecStart /usr/lib/systemd/user/powerdeck.service
           powerdeck pages --settings test/fixtures/settings-v2.json
           powerdeck inspect test/fixtures/moving.webp
+          ldd /usr/bin/powerdeck-ui | grep libzmq      # it takes plugins
       - name: Build and install powerdeck-bin from it
         run: |
           make bin-tarball BIN_PKG="$(ls /tmp/pkg/powerdeck-[0-9]*.pkg.tar.zst)"

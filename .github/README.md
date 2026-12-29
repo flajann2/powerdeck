@@ -31,7 +31,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 ### In the window
 
 - Shows the deck as it is, animations included. Turn a page on either and the other follows. Changes appear on the deck as you type.
-- Copy a key, with all its states, and paste it on another, on any page or deck: Ctrl+C and Ctrl+V, or the buttons beside it.
+- **Copy and paste keys**, to any page or deck, with their picture, label, actions and every state: Ctrl+C and Ctrl+V, or the buttons beside the deck. Pasting replaces what was there, and Undo brings it back.
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck.
@@ -43,12 +43,14 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Unplug and replug** the deck whenever you like.
 - **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
 - **Settings you can read**: one JSON file, saved as you go.
+- **Plugins**: other programs, in any language, can follow the keys and change what is on show. Not in the packages yet: see Plugins below.
 - `powerdeck`, for the terminal: `run`, `pages`, `play`, `list`, `doctor` and `inspect`.
 
 ### Not yet
 
 - Pressing keys and typing text. Imported buttons keep these, and say so.
 - Animated PNG, which shows as a still.
+- Plugins that change a key's label or picture.
 - The rest of the plan, under Architecture below.
 
 ## Decks
@@ -128,6 +130,7 @@ Then unplug the deck and plug it back in. The rule is also in `packaging/70-powe
 
 ```
 make run                      # the window
+make run PLUGINS=1            # the window, taking plugins
 make background               # only the icon
 make pages                    # every page, as text
 make pages ARGS="--pictures ~/pages"
@@ -151,7 +154,9 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 
 ## Plugins
 
-Other programs can take part: they are told when each key is pressed and released, with the number and name of its page, and can show a page or switch a key to another of its states. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+Other programs can take part. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+
+### Trying it
 
 This is new, and not in the packages yet, because Postillon is not on Hackage. It needs GHC 9.14 and the ZeroMQ library (`aura -S zeromq` on Arch). Quit PowerDeck if it is running, then:
 
@@ -160,14 +165,38 @@ make run PLUGINS=1            # the window, with plugins
 make example-plugin           # in another terminal
 ```
 
-The example is `examples/Plugin.hs`, a good place to start your own. What can be said is in `src/PowerDeck/Plugins/Message.hs`. It is CBOR, so a plugin can be in any language with ZeroMQ. `examples/plugin.py` does the same in Python:
+Press a key, and the example says so. Type the number of a page, and the deck shows it. There is one in Python too, which does the same:
 
 ```
 aura -S --needed python-pyzmq python-cbor2
 python examples/plugin.py
 ```
 
-They meet at `powerdeck.sock` in `$XDG_RUNTIME_DIR`, which only you can open. Set `POWERDECK_PLUGINS` to another endpoint for both, such as `tcp://*:5556` for PowerDeck and `tcp://its-address:5556` for the plugin, or to `off` for none. **There is no password and no encryption**, so with `tcp` anyone who can reach that port can see your key presses and change your pages. Plugins cannot run commands.
+Both are good places to start your own: `examples/Plugin.hs` and `examples/plugin.py`. With cabal alone, add `--project-file=cabal.plugins.project` to each command, or plugins are left out.
+
+### What can be said
+
+| From      | Message     | With                              |
+|-----------|-------------|-----------------------------------|
+| PowerDeck | `Pressed`   | deck, page number, page name, key |
+| PowerDeck | `Released`  | the same as when it was pressed   |
+| A plugin  | `ShowPage`  | deck, page number                 |
+| A plugin  | `ShowState` | deck, page number, key, state     |
+
+- Every plugin hears of every key.
+- A deck goes by its serial number. In what a plugin asks for, an empty one means every deck.
+- Keys count from 0 at the top left, so Key 1 in the window is 0 here. Pages and states count from 1, as they do there.
+- Each press gets its release, even if the page has changed since, or the deck is unplugged with a key held down. A press that only wakes a dimmed deck is not sent.
+- A state chosen by a plugin is saved, as if the key had been pressed.
+- Plugins cannot run commands.
+
+A plugin first says `Hello`, and again if PowerDeck has been restarted, and needs a name that no other plugin uses. Each message is a few ZeroMQ frames: `HELLO` or `ACK` alone, or `DATA`, a sequence number and one of the above, those two in CBOR. The details are in `src/PowerDeck/Plugins/Message.hs`, and may still change.
+
+### Where they meet
+
+At `powerdeck.sock` in `$XDG_RUNTIME_DIR`, which only you can open. To use another place, set `POWERDECK_PLUGINS` for both. For plugins on other machines, that is `tcp://*:5556` for PowerDeck, and `tcp://its-address:5556` for the plugin. With `off`, there are no plugins.
+
+**There is no password and no encryption**, so with `tcp` anyone who can reach that port can see your key presses and change your pages. Keep it to a network you trust.
 
 Only the window and the background take plugins, not `powerdeck run`.
 
@@ -261,7 +290,7 @@ The following button macros and configuration entails:
 - [ ] Application presets – drag and droppable into macroset from application specific presets. While we don't want to get into doing this specifically for every Linux application and game out there, we enable the community to do this.
 - [ ] Chain reactions – tying multiple keys to a single key? Yes.
 - [ ] Multistate icons
-- [ ] Plugin architecture? Streamdeck Windows has <https://developer.elgato.com/documentation/stream-deck/sdk/plugin-architecture/> which uses websockets for communication. We can also have a plugin architecture that is similar, but do we use Websockets? Or DBus? DBus, bitches!!! We can follow a similar registration architecture. Do we want to use JSON for that? Maybe.
+- [ ] Plugin architecture? (There is a first version now, over ZeroMQ: see Plugins.) Streamdeck Windows has <https://developer.elgato.com/documentation/stream-deck/sdk/plugin-architecture/> which uses websockets for communication. We can also have a plugin architecture that is similar, but do we use Websockets? Or DBus? DBus, bitches!!! We can follow a similar registration architecture. Do we want to use JSON for that? Maybe.
 
 ## Credits
 

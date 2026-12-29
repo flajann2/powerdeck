@@ -43,7 +43,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Unplug and replug** the deck whenever you like.
 - **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
 - **Settings you can read**: one JSON file, saved as you go.
-- **Plugins**: other programs, in any language, can follow the keys and change what is on show. In the AUR packages, and in others once Postillon is on Hackage: see Plugins below.
+- **Plugins**: other programs, in any language, can follow the keys and change what is on show. In the AUR packages, or when you build it yourself: see Plugins below.
 - `powerdeck`, for the terminal: `run`, `pages`, `play`, `list`, `doctor` and `inspect`.
 
 ### Not yet
@@ -154,11 +154,11 @@ PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui o
 
 ## Plugins
 
-Other programs can take part. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://github.com/flajann2/postillon).
+Other programs can take part. They connect over ZeroMQ, with PowerDeck as the router and each plugin a dealer, using [Postillon](https://hackage.haskell.org/package/postillon).
 
 ### Trying it
 
-The AUR packages take plugins, from the version after 0.1.0.1. The `.deb`, `.rpm` and Flatpak do not yet, nor does Hackage, where Postillon still has to go first.
+The AUR packages take plugins, from the version after 0.1.0.1. The `.deb`, `.rpm` and Flatpak do not yet. From Hackage, install it with `-fplugins`.
 
 From source it needs GHC 9.4 or later and the ZeroMQ library (`aura -S zeromq` on Arch). Quit PowerDeck if it is running, then:
 

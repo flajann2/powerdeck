@@ -43,8 +43,8 @@ flag hidraw
   manual:      True
 
 flag plugins
-  description: Let other programs take part, over ZeroMQ. Needs Postillon, which
-               is not on Hackage yet, so build with cabal.plugins.project.
+  description: Let other programs take part, over ZeroMQ. Needs GHC 9.4 or later
+               and the ZeroMQ library.
   default:     False
   manual:      True
 
@@ -101,7 +101,7 @@ library
     cpp-options:     -DPLUGINS
     exposed-modules: PowerDeck.Plugins.Message
                      PowerDeck.Plugins.Router
-    build-depends:   postillon ==0.1.*, serialise >=0.2 && <0.3
+    build-depends:   postillon >=0.2 && <0.3, serialise >=0.2 && <0.3
 
 executable powerdeck
   import:         shared

@@ -28,7 +28,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Commands**: a key runs any program, and leaves it running on its own. For shell things such as pipes, use `sh -c '…'` or `fish -c "…"`.
 - **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus. The characters are right on any keyboard layout.
 - **A page for each application**: it comes forward when that application gets the focus, and makes way again when it loses it. See "Keystrokes, and pages for applications" below.
-- **Brightness** from a key or the window, and dimming when you are away.
+- **Brightness** from a key or the window, and dimming when you are away, or at once from the icon in the status bar. A key press wakes the deck.
 
 ### In the window
 
@@ -37,6 +37,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - **Record** keystrokes by pressing them.
 - Choose the application a page belongs to from those you have open, on every workspace.
+- **Import and Export** all pages, in the Deck menu.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck. All but keystrokes and text: those would go to PowerDeck itself, which has the focus then.
 
@@ -161,14 +162,15 @@ If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks
 
 Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
 
-| Written           | Means                                                    |
-|-------------------|----------------------------------------------------------|
-| `ctrl+shift+t`    | held together                                            |
-| `ctrl+k,ctrl+c`   | one after the other                                      |
-| `a,delay 2,b`     | with two seconds between; `delay` alone is half a second |
-| `plus`, `comma`   | those two keys                                           |
-| `enter`, `pageup` | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
-| `super`           | a modifier pressed by itself                             |
+| Written                | Means                                                    |
+|------------------------|----------------------------------------------------------|
+| `ctrl+shift+t`         | held together                                            |
+| `ctrl+k,ctrl+c`        | one after the other                                      |
+| `a,delay 2,b`          | with two seconds between; `delay` alone is half a second |
+| `plus`, `comma`        | those two keys                                           |
+| `enter`, `pageup`      | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
+| `calc`, `mail`, `undo` | keys only some keyboards have                            |
+| `super`                | a modifier pressed by itself                             |
 
 "Type text" is for whole phrases. It is typed as it is, line breaks included. It is also saved as it is, readable, so it is no place for a password.
 
@@ -203,6 +205,8 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 
 PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui or streamdeck-linux-gui. Its own settings are in `~/.config/powerdeck/settings.json`, but changes are worked into the old file too, so you can go back and forth.
 
+- For pages from another computer, or a file streamdeck-ui exported, use Import in the Deck menu. Each deck gets the pages made for it. If the file has just one deck's, and you do not have that deck, they go to the one on show. What you had is put aside first, in `settings.before-import.json` next to PowerDeck's settings.
+- Export saves the pages, but not the pictures, only where they are.
 - Only what you changed is changed there, and the file as it was is kept, with `.before-powerdeck` on the end.
 - What the old program changes is taken over when PowerDeck next starts.
 - Use one at a time. If both change the file at once, PowerDeck's version wins and the other is kept with `.conflict` on the end.

@@ -51,6 +51,7 @@ import PowerDeck.Mirror
 import PowerDeck.Model
 import PowerDeck.Protocol
 import PowerDeck.Settings
+import PowerDeck.Station
 import PowerDeck.Transport
 
 main :: IO ()
@@ -426,6 +427,42 @@ main = do
           Right [(args, input)] -> ("secret" `elem` args, input) `shouldBe` (False, "secret")
           other -> expectationFailure (show other)
 
+      it "include the keys only some keyboards have" $ do
+        K.parseKeys "calc,mail,undo,screenlock,zoomin" `shouldBe`
+          Right (tap ["XF86Calculator", "XF86Mail", "Undo", "XF86ScreenSaver", "XF86ZoomIn"])
+        K.parseKeys "102nd,shift+102nd,shift+<" `shouldBe`
+          Right [[K.Tap "less"], [K.Hold K.Shift, K.Tap "greater"], [K.Hold K.Shift, K.Tap "less"]]
+        K.keyName "XF86Calculator" Nothing `shouldBe` "calc"
+
+    describe "taking over pages" $ do
+      let named n = (blank :: Layout) { pageNames = M.singleton 1 n }
+          names st = atomically (readTVar (views st) >>= traverse (fmap (M.lookup 1 . pageNames . layout) . readTVar))
+          try' here old new = do
+            st <- newStation (M.fromList old)
+            changed <- atomically (takeIn here (M.fromList new) st)
+            (,) changed . M.toList <$> names st
+      it "gives each deck its own, and leaves other decks alone" $
+        try' "A" [("A", named "a"), ("B", named "b")] [("B", named "new"), ("C", named "c")]
+          `shouldReturn` (["B", "C"], [("A", Just "a"), ("B", Just "new"), ("C", Just "c")])
+      it "gives those of another deck to the one on show" $
+        try' "A" [("A", named "a"), ("B", named "b")] [("Z", named "z")] `shouldReturn` (["A"], [("A", Just "z"), ("B", Just "b")])
+      it "works before any deck was ever connected" $
+        try' "" [] [("Z", named "z")] `shouldReturn` (["Z"], [("Z", Just "z")])
+      it "is seen by those who had the old ones" $ do
+        st <- newStation (M.singleton "A" (named "a"))
+        v <- (M.! "A") <$> readTVarIO (views st)
+        _ <- atomically (takeIn "A" (M.singleton "A" (named "new")) st)
+        M.lookup 1 . pageNames . layout <$> readTVarIO v `shouldReturn` Just "new"
+      it "dims only decks that are there" $ do
+        st <- newStation (M.fromList [("A", blank), ("B", blank)])
+        let rests = atomically (readTVar (views st) >>= traverse (fmap rest . readTVar))
+        atomically (resting st) `shouldReturn` Nothing
+        atomically (writeTVar (attached st) (M.singleton "A" originalV2) >> dimOrWake st)
+        M.elems <$> rests `shouldReturn` [Asleep, Awake]
+        atomically (resting st) `shouldReturn` Just True
+        atomically (dimOrWake st)
+        M.elems <$> rests `shouldReturn` [Awake, Awake]
+
     describe "pages for applications" $ do
       let v0 = renamePage 3 "Kate" (addPage (addPage (open blank))) `at` 1
           at v n = v { page = n }
@@ -527,6 +564,26 @@ main = do
           waitFor 2 >> putMVar input (down 0) >> waitFor 3
         brights sent `shouldBe` [80, 8, 80]
         notes `shouldBe` [NowShowing 1]
+      it "dims when told to, until told otherwise or a key is pressed" $ do
+        let turn n = \v -> v { page = n }
+            set f view = atomically (modifyTVar' view f) >> threadDelay 100000
+        (sent, _) <- with (two Nothing) $ \_ input view -> do
+          threadDelay 100000
+          set (\v -> v { rest = Asleep }) view
+          set (turn 2) view                       -- an application's page, say
+          rest <$> readTVarIO view `shouldReturn` Asleep
+          set (\v -> v { rest = Awake }) view
+          set (\v -> v { rest = Asleep }) view
+          putMVar input (down 3) >> threadDelay 300000
+          (\v -> (rest v, page v)) <$> readTVarIO view `shouldReturn` (Awake, 2)
+        brights sent `shouldBe` [80, 8, 80, 8, 80]
+      it "wakes from being idle when anything changes" $ do
+        (sent, _) <- with (two (Just 1)) $ \_ _ view -> do
+          threadDelay 1300000
+          rest <$> readTVarIO view `shouldReturn` Idle
+          atomically (modifyTVar' view (\v -> v { page = 2 })) >> threadDelay 200000
+          rest <$> readTVarIO view `shouldReturn` Awake
+        brights sent `shouldBe` [80, 8, 80]
       it "carries on when the deck refuses to change its brightness" $ do
         (t, sent, _) <- fake 0
         notes <- newIORef []

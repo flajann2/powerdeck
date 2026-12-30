@@ -219,3 +219,34 @@ void ui_keep_shortcuts(GtkWindow *window, int keep) {
   else
     gdk_toplevel_restore_system_shortcuts(GDK_TOPLEVEL(s));
 }
+
+/* Asks for a file of settings: one to read, or if given a name, one to write. */
+void ui_pick_settings(GtkWindow *window, const char *name, GAsyncReadyCallback done) {
+  GtkFileDialog *dialog = gtk_file_dialog_new();
+  GtkFileFilter *kind = gtk_file_filter_new();
+  gtk_file_filter_set_name(kind, "Settings (.json)");
+  gtk_file_filter_add_suffix(kind, "json");
+  GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+  g_list_store_append(filters, kind);
+  gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+  if (name[0]) {
+    gtk_file_dialog_set_title(dialog, "Export Pages");
+    gtk_file_dialog_set_initial_name(dialog, name);
+    gtk_file_dialog_save(dialog, window, NULL, done, NULL);
+  } else {
+    gtk_file_dialog_set_title(dialog, "Import Pages");
+    gtk_file_dialog_open(dialog, window, NULL, done, NULL);
+  }
+  g_object_unref(kind);
+  g_object_unref(filters);
+  g_object_unref(dialog);
+}
+
+char *ui_picked_settings(GtkFileDialog *dialog, GAsyncResult *result, int writing) {
+  GFile *file = writing ? gtk_file_dialog_save_finish(dialog, result, NULL)
+                        : gtk_file_dialog_open_finish(dialog, result, NULL);
+  if (file == NULL) return NULL; /* cancelled */
+  char *path = g_file_get_path(file);
+  g_object_unref(file);
+  return path;
+}

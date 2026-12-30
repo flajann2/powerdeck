@@ -63,13 +63,17 @@ parseKeys = fmap (filter (not . null)) . mapM (fmap finish . mapM part . names) 
     names = map T.unpack . filter (not . T.null) . T.splitOn "+"
     finish ps
       | Hold Shift `elem` ps = map shifted ps
-      | otherwise = ps
+      | otherwise = [if p == besideShift then Tap "less" else p | p <- ps]
+    -- Between Shift and Z on European keyboards. It gives < and, with Shift, >.
+    besideShift = Tap "102nd"
     -- What a real keyboard makes of a key with Shift held.
     shifted = \case
+      p | p == besideShift -> Tap "greater"
       Tap [c] | isAsciiLower c -> Tap [toUpper c]
       Tap k | Just (_, high) <- find ((== k) . symbol . fst) shiftedOnUS -> Tap (symbol high)
       p -> p
     part name = case map toLower name of
+      "102nd" -> Right besideShift
       low | Just m <- lookup low modifiers -> Right (Hold m)
           | Just k <- M.lookup low keyNames -> Right (Tap k)
           | ("delay", n) <- splitAt 5 low -> case n of
@@ -129,7 +133,20 @@ named =
     ++ [ ("kp" <> show n, "KP_" <> show n) | n <- [0 .. 9 :: Int] ] ++
   [ ("kpenter", "KP_Enter"), ("kpdot", "KP_Decimal"), ("kpslash", "KP_Divide"), ("kpasterisk", "KP_Multiply")
   , ("kpminus", "KP_Subtract"), ("kpplus", "KP_Add")
+  -- Keys that some keyboards have besides, by what Linux makes of them.
+  , ("calc", "XF86Calculator"), ("mail", "XF86Mail"), ("www", "XF86WWW"), ("homepage", "XF86HomePage")
+  , ("computer", "XF86MyComputer"), ("file", "XF86Explorer"), ("search", "XF86Search"), ("config", "XF86Tools")
+  , ("media", "XF86AudioMedia"), ("camera", "XF86WebCam"), ("prog1", "XF86Launch1"), ("prog2", "XF86Launch2")
+  , ("back", "XF86Back"), ("forward", "XF86Forward"), ("refresh", "XF86Reload"), ("bookmarks", "XF86Favorites"), ("stop", "Cancel")
+  , ("copy", "XF86Copy"), ("cut", "XF86Cut"), ("paste", "XF86Paste"), ("undo", "Undo"), ("redo", "Redo"), ("find", "Find")
+  , ("new", "XF86New"), ("open", "XF86Open"), ("save", "XF86Save"), ("close", "XF86Close"), ("help", "Help")
+  , ("sleep", "XF86Sleep"), ("power", "XF86PowerOff"), ("screenlock", "XF86ScreenSaver"), ("ejectcd", "XF86Eject")
+  , ("touchpad_toggle", "XF86TouchpadToggle")
+  , ("kbdillumup", "XF86KbdBrightnessUp"), ("kbdillumdown", "XF86KbdBrightnessDown"), ("kbdillumtoggle", "XF86KbdLightOnOff")
+  , ("record", "XF86AudioRecord"), ("rewind", "XF86AudioRewind"), ("fastforward", "XF86AudioForward"), ("pausecd", "XF86AudioPause")
+  , ("zoomin", "XF86ZoomIn"), ("zoomout", "XF86ZoomOut"), ("zoomreset", "XF86ZoomReset"), ("kpequal", "KP_Equal")
   -- Other names for some of the same.
+  , ("play", "XF86AudioPlay"), ("again", "Redo"), ("cancel", "Cancel"), ("coffee", "XF86ScreenSaver"), ("email", "XF86Mail")
   , ("return", "Return"), ("escape", "Escape"), ("del", "Delete"), ("page_up", "Prior"), ("page_down", "Next")
   , ("printscreen", "Print"), ("print", "Print"), ("menu", "Menu")
   , ("minus", "minus"), ("equal", "equal"), ("leftbrace", "bracketleft"), ("rightbrace", "bracketright")

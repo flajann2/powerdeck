@@ -7,6 +7,9 @@ module PowerDeck.Station
   , attend
   , settingsNow
   , follow
+  , resting
+  , dimOrWake
+  , takeIn
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -16,6 +19,7 @@ import Control.Exception
 import Control.Monad
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
+import Data.Maybe (isJust)
 import Data.Text (Text)
 
 import PowerDeck.Daemon
@@ -99,3 +103,33 @@ follow station app = readTVar (views station) >>= mapM_ (\v -> do
   before <- readTVar v
   let after = forApplication app before
   when (after /= before) $ writeTVar v after)
+
+-- | Nothing if no deck is connected, or else whether all that are have been dimmed.
+resting :: Station -> STM (Maybe Bool)
+resting station = connected station >>= \vs ->
+  if null vs then pure Nothing else Just . all ((/= Awake) . rest) <$> mapM readTVar vs
+
+-- | Dims every deck there is, or wakes them all if they are dimmed.
+dimOrWake :: Station -> STM ()
+dimOrWake station = resting station >>= \dark -> connected station >>= mapM_ (\v ->
+  modifyTVar' v (\w -> w { rest = if dark == Just True then Awake else Asleep }))
+
+connected :: Station -> STM [TVar View]
+connected station = (\vs here -> M.elems (M.intersection vs here)) <$> readTVar (views station) <*> readTVar (attached station)
+
+-- | Takes over pages from elsewhere: each layout for the deck it was made for,
+-- replacing what that had. If there is just one, made for a deck that is not
+-- known here, it goes to the deck given. Says which decks have new pages now.
+takeIn :: String -> Settings -> Station -> STM [String]
+takeIn here new station = do
+  -- The nameless one stands in for a deck while there are none.
+  known <- M.delete "" <$> readTVar (views station)
+  let strangers = M.null (M.intersection known new)
+      meant = case M.elems new of
+        [l] | strangers, isJust (M.lookup here known) -> M.singleton here l
+        _ -> new
+  added <- flip M.traverseWithKey meant $ \serial l -> case M.lookup serial known of
+    Just v  -> v <$ writeTVar v (open l)
+    Nothing -> newTVar (open l)
+  unless (M.null meant) $ writeTVar (views station) (M.union added known)
+  pure (M.keys meant)

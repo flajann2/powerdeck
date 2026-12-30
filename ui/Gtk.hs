@@ -33,6 +33,7 @@ foreign import ccall safe "ui_flush" c_flush :: Object -> IO ()
 foreign import ccall safe "ui_notify" c_notify :: Object -> CString -> CString -> IO ()
 foreign import ccall safe "tray_start" c_trayStart :: Object -> FunPtr (CInt -> IO ()) -> IO ()
 foreign import ccall safe "tray_look" c_trayLook :: CString -> Ptr Word8 -> Ptr CInt -> CInt -> IO ()
+foreign import ccall safe "tray_dim" c_trayDim :: CInt -> CInt -> IO ()
 foreign import ccall safe "tray_shown" c_trayShown :: IO CInt
 foreign import ccall safe "gtk_widget_get_visible" c_isVisible :: Object -> IO CInt
 foreign import ccall "wrapper" callChosen :: (CInt -> IO ()) -> IO (FunPtr (CInt -> IO ()))
@@ -141,6 +142,8 @@ foreign import ccall safe "g_value_get_int" c_valueInt :: Ptr () -> IO CInt
 foreign import ccall safe "ui_first_file" c_firstFile :: Ptr () -> IO CString
 foreign import ccall safe "ui_pick_icon" c_pickIcon :: Object -> CString -> FunPtr (Object -> Object -> Ptr () -> IO ()) -> IO ()
 foreign import ccall safe "ui_picked_icon" c_pickedIcon :: Object -> Object -> IO CString
+foreign import ccall safe "ui_pick_settings" c_pickSettings :: Object -> CString -> FunPtr (Object -> Object -> Ptr () -> IO ()) -> IO ()
+foreign import ccall safe "ui_picked_settings" c_pickedSettings :: Object -> Object -> CInt -> IO CString
 foreign import ccall safe "ui_css" c_css :: CString -> IO ()
 foreign import ccall safe "g_free" c_free :: Ptr a -> IO ()
 foreign import ccall safe "g_object_unref" unref :: Object -> IO ()
@@ -240,7 +243,8 @@ desktopBus = c_dbus
 notify :: Object -> Text -> Text -> IO ()
 notify app title body = with' title $ \t -> with' body $ \b -> c_notify app t b
 
--- | Puts the icon in the status bar. 1 means it was asked to open, 2 to quit.
+-- | Puts the icon in the status bar. 1 means it was asked to open, 2 to
+-- quit, 4 to dim the deck or wake it.
 startTray :: Object -> (Int -> IO ()) -> IO ()
 startTray bus act = c_trayStart bus =<< callChosen (act . fromIntegral)
 
@@ -248,6 +252,10 @@ trayLook :: Text -> [Image PixelRGBA8] -> IO ()
 trayLook tip images = with' tip $ \t -> V.unsafeWith (V.concat (map imageData images)) $ \p ->
   withArray (map (fromIntegral . imageWidth) images) $ \sides ->
     c_trayLook t p sides (fromIntegral (length images))
+
+-- | Whether there is a deck to dim, and if so whether it is.
+trayDim :: Maybe Bool -> IO ()
+trayDim dim = c_trayDim (flag (dim /= Nothing)) (flag (dim == Just True))
 
 trayShown :: IO Bool
 trayShown = (/= 0) <$> c_trayShown
@@ -472,3 +480,11 @@ pickIcon window near act = do
     p <- c_pickedIcon dialog (castPtr result)
     unless (p == nullPtr) $ act =<< (peekCString p <* c_free p)
   string near $ \n -> c_pickIcon window n done
+
+-- | Asks for a file of settings to read, or with a name to suggest, to write.
+pickSettings :: Object -> Maybe FilePath -> (FilePath -> IO ()) -> IO ()
+pickSettings window name act = do
+  done <- call3 $ \dialog result _ -> do
+    p <- c_pickedSettings dialog (castPtr result) (flag (name /= Nothing))
+    unless (p == nullPtr) $ act =<< (peekCString p <* c_free p)
+  string (maybe "" id name) $ \n -> c_pickSettings window n done

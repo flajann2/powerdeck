@@ -78,8 +78,8 @@ serving pressed release tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
     traverseFrames (evaluate . toNative spec) film
-  view <- readTVarIO shared
-  shine (level view)
+  view <- atomically $ modifyTVar' shared (\v -> if rest v == Idle then v { rest = Awake } else v) >> readTVar shared
+  shine (light view)
   -- What is on show comes first, before the other pages get in the queue.
   mapM_ (art gallery) (M.elems (shown' view))
   bracket (newTVarIO =<< async (paint gallery True (shown' view))) (cancel <=< readTVarIO) $ \painting -> do
@@ -90,55 +90,63 @@ serving pressed release tell shared deck = do
     -- Pictures may be changed by whoever draws them.
     let watching = forever $ threadDelay 2000000 >> renewed gallery >>= \files ->
           unless (S.null files) $ atomically (modifyTVar' renewals (files <>))
-    withAsync watching $ \_ -> loop gallery painting renewals view False
+    withAsync watching $ \_ -> loop gallery painting renewals view
   where
     spec = deckSpec deck
     -- Brightness is not worth stopping for. If the deck has really gone, the
     -- reader and writer will notice.
     shine n = setBrightness deck n `catch` \e -> tell (NoBrightness (displayException (e :: HIDError)))
     dimmed v = level v * dimTo (layout v) `div` 100
+    light v = if rest v == Awake then level v else dimmed v
     everyLook v = concatMap (concatMap (map look . M.elems . faces) . M.elems) (pages (layout v))
 
     loop gallery painting renewals = go
       where
-        go v dim = do
+        go v = do
           timer <- case dimAfter (layout v) of
-            Just s | not dim -> registerDelay (s * 1000000)
+            Just s | rest v == Awake -> registerDelay (s * 1000000)
             _ -> newTVarIO False
-          step' v dim timer
-        step' v dim timer =
+          step' v timer
+        step' v timer =
           atomically ( (Just . Right <$> nextEvent deck) `orElse` (Just . Left . Right <$> changed v)
                        `orElse` (Just . Left . Left <$> (swapTVar renewals S.empty >>= \fs -> fs <$ check (not (S.null fs))))
                        `orElse` (Nothing <$ (readTVar timer >>= check)) ) >>= \case
-            Nothing -> shine (dimmed v) >> go v True
+            Nothing -> do
+              atomically $ modifyTVar' shared (\w -> if rest w == Awake then w { rest = Idle } else w)
+              shine (dimmed v) >> go v { rest = Idle }
             Just (Left (Left files)) -> do
               repaint False v (M.filter (maybe False (`S.member` files) . icon) (shown' v))
               mapM_ (art gallery) (everyLook v)
-              step' v dim timer
-            Just (Left (Right v')) -> follow v v' dim
+              step' v timer
+            Just (Left (Right v')) -> follow v v'
             Just (Right (KeyDown key))
               -- Too dark to see what you are pressing, so this only wakes it.
-              | dim, dimmed v < 20 -> shine (level v) >> go v False
+              | rest v /= Awake, dimmed v < 20 -> do
+                  atomically $ modifyTVar' shared (\w -> w { rest = Awake })
+                  follow v v { rest = Awake }
               | otherwise -> do
                   (v', effects) <- atomically $ do
-                    before <- readTVar shared
+                    before <- (\w -> w { rest = Awake }) <$> readTVar shared
                     pressed (page before, pageTitle (layout before) (page before)) key
                     let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
                   mapM_ (carryOut tell) effects
-                  follow v v' dim
-            Just (Right (KeyUp key)) -> atomically (release key) >> step' v dim timer
-            Just (Right _) -> step' v dim timer
+                  follow v v'
+            Just (Right (KeyUp key)) -> atomically (release key) >> step' v timer
+            Just (Right _) -> step' v timer
 
-        follow v v' dim = do
-          when (dim || level v' /= level v) $ shine (level v')
+        follow v changedTo = do
+          -- Something else has changed too, so someone is there.
+          let v' = if rest changedTo == Idle && changedTo { rest = rest v } /= v then changedTo { rest = Awake } else changedTo
+          when (v' /= changedTo) $ atomically $ modifyTVar' shared (\w -> if rest w == Idle then w { rest = Awake } else w)
+          when (light v' /= light v) $ shine (light v')
           when (page v /= page v') $ tell (NowShowing (page v'))
           when (layout v /= layout v') $ void (keepOnly gallery (S.fromList (plain : everyLook v')))
           when (shown' v /= shown' v') $
             -- Leave alone what stays the same, so its animation plays on.
             repaint (page v /= page v') v' $ M.differenceWith
               (\new old -> if new == old then Nothing else Just new) (shown' v') (shown' v)
-          go v' False
+          go v'
 
         -- A painting cut short may have left any key undone.
         repaint anew v these = do

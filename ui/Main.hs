@@ -29,7 +29,7 @@ import GHC.Clock (getMonotonicTime)
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (takeFileName)
+import System.FilePath (dropExtension, takeFileName, (<.>))
 import System.IO
 import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, sigTERM)
 
@@ -86,10 +86,12 @@ start showIt = do
                 icons <- mapM (trayIcon lit) [22, 24, 32, 48, 64]
                 trayLook (if lit then "Your Stream Deck is connected" else "No Stream Deck connected") [i | Right i <- icons]
                 writeIORef look' (Just lit)
+              trayDim =<< atomically (resting (station w))
               if done then False <$ quit app else pure True
         _ <- refresh
         when (bus /= nullPtr) $ startTray bus $ \case
           1 -> appear app
+          4 -> atomically (dimOrWake (station w))
           _ -> quit app
         every 500 refresh
   code <- runApplication "de.atomlogik.PowerDeck" showIt startup activate $ \run -> do
@@ -590,6 +592,34 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
           complain news ("Could not change whether PowerDeck starts when you log in: " <> T.pack why)
           showLogin
   append deckBox =<< row 12 [pure loginText, pure loginSwitch]
+
+  importButton <- textButton "Import…"
+  tooltip importButton "Take over pages from a file, made here or by streamdeck-ui"
+  on importButton "clicked" $ pickSettings window Nothing $ \file -> loadFrom file >>= \case
+    Left why -> complain news ("Nothing was imported. " <> T.pack why)
+    Right new | M.null new -> complain news ("Nothing was imported: there are no pages in " <> T.pack (takeFileName file) <> ".")
+              | otherwise -> do
+      aside <- (<.> "before-import.json") . dropExtension <$> ownSettings
+      old <- atomically (settingsNow station)
+      kept <- if M.null old then pure (Right ()) else try (save aside old)
+      case kept of
+        Left e -> complain news ("Nothing was imported, because your pages could not be put aside first: " <> T.pack (show (e :: IOException)))
+        Right () -> do
+          s <- scene
+          changed <- atomically (takeIn (deckNow s) new station)
+          when (deckNow s `elem` changed) $ do
+            modifyIORef' history (take 200 . (("import", layout (viewNow s), page (viewNow s)) :))
+            writeIORef lastEdit Nothing
+          complain news ("The pages in " <> T.pack (takeFileName file) <> " are in"
+            <> (if M.null old then "." else ". Those you had are in " <> T.pack aside <> "."))
+  exportButton <- textButton "Export…"
+  tooltip exportButton "Save all pages of every deck in a file. Pictures are not in it, only where they are."
+  on exportButton "clicked" $ pickSettings window (Just "powerdeck-pages.json") $ \file -> do
+    now <- atomically (settingsNow station)
+    try (replaceFile file (encodeSettings now)) >>= \case
+      Left e -> complain news ("Could not export your pages: " <> T.pack (show (e :: IOException)))
+      Right () -> complain news ("Your pages are saved in " <> T.pack file <> ".")
+  append deckBox =<< row 6 [importButton <$ expandX importButton, exportButton <$ expandX exportButton]
 
   quitButton <- textButton "Quit PowerDeck"
   on quitButton "clicked" $ quit app

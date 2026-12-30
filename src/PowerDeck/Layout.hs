@@ -12,6 +12,7 @@ module PowerDeck.Layout
   , withoutPicture
     -- * Using one
   , View (..)
+  , Rest (..)
   , Effect (..)
   , open
   , current
@@ -103,7 +104,15 @@ data View = View
   , page   :: Int
   , level  :: Int
   , lent   :: Maybe (Int, Int)    -- ^ The page an application brought forward, and the one before
+  , rest   :: Rest
   } deriving (Eq, Show)
+
+-- | Whether the deck is dimmed.
+data Rest
+  = Awake
+  | Idle        -- ^ For want of anything happening. Anything that does ends it.
+  | Asleep      -- ^ Because someone said so. A key press or saying so ends it.
+  deriving (Eq, Show)
 
 -- | Things to do outside the layout itself.
 data Effect
@@ -113,7 +122,7 @@ data Effect
 
 open :: Layout -> View
 open l = View l (if M.member (firstPage l) (pages l) then firstPage l
-                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l) Nothing
+                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l) Nothing Awake
 
 current :: View -> Page
 current v = fromMaybe M.empty (M.lookup (page v) (pages (layout v)))

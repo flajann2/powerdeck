@@ -52,6 +52,8 @@ static struct {
   char *tip;
   GVariant *icon;
   gboolean watched;
+  gboolean deck, dim;
+  guint revision;
 } tray;
 
 /* The item -------------------------------------------------------------------*/
@@ -87,7 +89,7 @@ static void item_call(GDBusConnection *c, const gchar *s, const gchar *p,
 /* Its menu -------------------------------------------------------------------*/
 
 static const struct { int id; const char *label; } ENTRIES[] = {
-    {TRAY_OPEN, "Open PowerDeck"}, {3, NULL}, {TRAY_QUIT, "Quit PowerDeck"}};
+    {TRAY_OPEN, "Open PowerDeck"}, {TRAY_DIM, "Dim the Deck"}, {3, NULL}, {TRAY_QUIT, "Quit PowerDeck"}};
 
 static GVariant *entry_properties(int id) {
   GVariantBuilder b;
@@ -97,9 +99,12 @@ static GVariant *entry_properties(int id) {
   for (gsize n = 0; n < G_N_ELEMENTS(ENTRIES); n++)
     if (ENTRIES[n].id == id) {
       if (ENTRIES[n].label)
-        g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(ENTRIES[n].label));
+        g_variant_builder_add(&b, "{sv}", "label",
+                              g_variant_new_string(id == TRAY_DIM && tray.dim ? "Wake the Deck" : ENTRIES[n].label));
       else
         g_variant_builder_add(&b, "{sv}", "type", g_variant_new_string("separator"));
+      if (id == TRAY_DIM && !tray.deck)
+        g_variant_builder_add(&b, "{sv}", "enabled", g_variant_new_boolean(FALSE));
     }
   return g_variant_builder_end(&b);
 }
@@ -130,7 +135,7 @@ static gboolean act(gpointer id) {
 }
 
 static void menu_event(int id, const char *event) {
-  if (g_str_equal(event, "clicked") && (id == TRAY_OPEN || id == TRAY_QUIT))
+  if (g_str_equal(event, "clicked") && (id == TRAY_OPEN || id == TRAY_QUIT || id == TRAY_DIM))
     g_timeout_add(50, act, GINT_TO_POINTER(id));
 }
 
@@ -142,7 +147,7 @@ static void menu_call(GDBusConnection *c, const gchar *s, const gchar *p,
   if (g_str_equal(method, "GetLayout")) {
     int parent, depth;
     g_variant_get(args, "(iias)", &parent, &depth, NULL);
-    answer = g_variant_new("(u@(ia{sv}av))", 1, entry_layout(parent, depth));
+    answer = g_variant_new("(u@(ia{sv}av))", tray.revision + 1, entry_layout(parent, depth));
   } else if (g_str_equal(method, "GetGroupProperties")) {
     GVariantBuilder b;
     GVariantIter *ids;
@@ -269,6 +274,16 @@ void tray_look(const char *tip, const guint8 *pixels, const int *sides, int coun
     for (int n = 0; n < 2; n++)
       g_dbus_connection_emit_signal(tray.bus, NULL, ITEM_PATH, "org.kde.StatusNotifierItem",
                                     n ? "NewIcon" : "NewToolTip", NULL, NULL);
+}
+
+void tray_dim(int there, int dim) {
+  if (tray.deck == !!there && tray.dim == !!dim) return;
+  tray.deck = !!there;
+  tray.dim = !!dim;
+  tray.revision++;
+  if (tray.bus != NULL)
+    g_dbus_connection_emit_signal(tray.bus, NULL, MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated",
+                                  g_variant_new("(ui)", tray.revision + 1, 0), NULL);
 }
 
 int tray_shown(void) { return tray.watched; }

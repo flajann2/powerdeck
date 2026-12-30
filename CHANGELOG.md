@@ -1,5 +1,12 @@
 # Changelog for PowerDeck
 
+## 0.1.5.0
+
+- Import and Export in the Deck menu, for PowerDeck's own files and streamdeck-ui's
+- Dim the deck, or wake it, from the icon in the status bar
+- Keystrokes can be keys only some keyboards have, by streamdeck-ui's names for them, such as `calc`, `mail`, `undo` and `102nd`
+- The library: `View` has a new field, `rest`
+
 ## 0.1.4.0
 
 - Keys press keys and type text, in the application that has the focus. Record them in the window, or write them as in streamdeck-ui. On Hyprland and Sway (with wtype), KDE, and X11 (with xdotool). Right on any keyboard layout

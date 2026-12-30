@@ -33,7 +33,8 @@ withPlugins say station act = whereToMeet >>= \case
     news <- atomically (dupTChan (presses station))
     -- Closing waits up to a second for messages on their way. This is in case it
     -- ever takes longer: a plugin that no longer reads is no reason not to stop.
-    bracket (async (listen endpoint news)) (timeout 2000000 . cancel) (const act)
+    -- Unmasked, as bracket would have it deaf to being cancelled.
+    bracket (asyncWithUnmask (\unmask -> unmask (listen endpoint news))) (timeout 2000000 . cancel) (const act)
   where
     listen endpoint news = handleJust unlessStopped
       (\e -> say ("Plugins cannot connect at " <> endpoint <> ": " <> displayException e))

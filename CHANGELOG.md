@@ -1,5 +1,9 @@
 # Changelog for PowerDeck
 
+## Not yet released
+
+- With plugins, PowerDeck stops at once. The part that listens to them did not notice that it should stop, and was given up on after two seconds
+
 ## 0.1.5.0
 
 - Import and Export in the Deck menu, for PowerDeck's own files and streamdeck-ui's

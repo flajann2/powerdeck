@@ -87,7 +87,7 @@ serving pressed release pressing tell shared deck = do
   shine (light view)
   -- What is on show comes first, before the other pages get in the queue.
   mapM_ (art gallery) (M.elems (shown' view))
-  bracket (newTVarIO =<< async (paint gallery True (shown' view))) (cancel <=< readTVarIO) $ \painting -> do
+  bracket (newTVarIO =<< asyncWithUnmask (\unmask -> unmask (paint gallery True (shown' view)))) (cancel <=< readTVarIO) $ \painting -> do
     tell (NowShowing (page view))
     -- Draw the other pages ahead of time.
     mapM_ (art gallery) (everyLook view)

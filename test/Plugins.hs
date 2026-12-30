@@ -10,6 +10,7 @@ import Control.Exception (bracket)
 import Control.Monad
 import Data.IORef
 import Data.Map.Strict qualified as M
+import GHC.Clock (getMonotonicTime)
 import System.Directory
 import System.Environment
 import System.Timeout
@@ -56,6 +57,17 @@ main = hspec $ describe "plugins" $ do
     receive d `shouldReturn` Right Ack
     ask' d (ShowPage "" 2)
     page <$> viewOf station `shouldReturn` 2
+  it "are no longer heard once it is over, and that takes no time" $ do
+    before <- newStation settings
+    dir <- getTemporaryDirectory
+    setEnv "POWERDECK_PLUGINS" ("ipc://" <> dir <> "/powerdeck-test.sock")
+    began <- withPlugins (expectationFailure . ("said: " <>)) before $
+      joined "a" (\d -> ask' d (ShowPage "A1" 2)) >> getMonotonicTime
+    ended <- getMonotonicTime
+    -- Cancelling it once did nothing, and gave up after two seconds.
+    (ended - began) `shouldSatisfy` (< 1.9)
+    timeout 500000 (joined "a" (\d -> ask' d (ShowPage "A1" 1))) `shouldReturn` Nothing
+    page <$> viewOf before `shouldReturn` 2
   it "that cannot connect are no reason to stop" $ do
     station <- newStation settings
     said <- newIORef ""

@@ -224,8 +224,17 @@ void ui_keep_shortcuts(GtkWindow *window, int keep) {
 void ui_pick_settings(GtkWindow *window, const char *name, GAsyncReadyCallback done) {
   GtkFileDialog *dialog = gtk_file_dialog_new();
   GtkFileFilter *kind = gtk_file_filter_new();
-  gtk_file_filter_set_name(kind, "Settings (.json)");
-  gtk_file_filter_add_suffix(kind, "json");
+  if (g_str_has_suffix(name, ".zip")) {
+    gtk_file_filter_set_name(kind, "Pages with pictures (.zip)");
+    gtk_file_filter_add_suffix(kind, "zip");
+  } else if (name[0]) {
+    gtk_file_filter_set_name(kind, "Pages (.json)");
+    gtk_file_filter_add_suffix(kind, "json");
+  } else {
+    gtk_file_filter_set_name(kind, "Pages (.zip, .json)");
+    gtk_file_filter_add_suffix(kind, "zip");
+    gtk_file_filter_add_suffix(kind, "json");
+  }
   GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
   g_list_store_append(filters, kind);
   gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));

@@ -15,6 +15,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
+import Data.ByteString.Lazy (toStrict)
 import Data.Foldable (toList)
 import Data.IORef
 import Data.List (elemIndex, find, partition)
@@ -27,6 +28,7 @@ import Data.Text.IO qualified as T
 import Foreign (nullPtr)
 import GHC.Clock (getMonotonicTime)
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
+import System.Directory (XdgDirectory (XdgData), getXdgDirectory)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (dropExtension, takeFileName, (<.>))
@@ -36,6 +38,7 @@ import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, si
 import Gtk
 import Icon
 import PowerDeck.Autostart
+import PowerDeck.Bundle
 import PowerDeck.Daemon
 import PowerDeck.Focus
 import PowerDeck.Gallery
@@ -241,6 +244,7 @@ style = unlines
   , ".pages row { border-radius: 8px; padding: 7px 10px; margin: 1px 6px; }"
   , ".field { padding: 8px; border-radius: 6px; }"
   , ".page-name { font-weight: 600; }"
+  , ".review { padding: 18px; }"
   ]
 
 -- | Makes the window. The result shows it again once it has been closed.
@@ -595,31 +599,47 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
 
   importButton <- textButton "Import…"
   tooltip importButton "Take over pages from a file, made here or by streamdeck-ui"
-  on importButton "clicked" $ pickSettings window Nothing $ \file -> loadFrom file >>= \case
-    Left why -> complain news ("Nothing was imported. " <> T.pack why)
-    Right new | M.null new -> complain news ("Nothing was imported: there are no pages in " <> T.pack (takeFileName file) <> ".")
-              | otherwise -> do
-      aside <- (<.> "before-import.json") . dropExtension <$> ownSettings
-      old <- atomically (settingsNow station)
-      kept <- if M.null old then pure (Right ()) else try (save aside old)
-      case kept of
-        Left e -> complain news ("Nothing was imported, because your pages could not be put aside first: " <> T.pack (show (e :: IOException)))
-        Right () -> do
-          s <- scene
-          changed <- atomically (takeIn (deckNow s) new station)
-          when (deckNow s `elem` changed) $ do
-            modifyIORef' history (take 200 . (("import", layout (viewNow s), page (viewNow s)) :))
-            writeIORef lastEdit Nothing
-          complain news ("The pages in " <> T.pack (takeFileName file) <> " are in"
-            <> (if M.null old then "." else ". Those you had are in " <> T.pack aside <> "."))
+  let bringIn file bundle = do
+        aside <- (<.> "before-import.json") . dropExtension <$> ownSettings
+        icons <- getXdgDirectory XdgData "powerdeck/icons"
+        old <- atomically (settingsNow station)
+        done <- try $ do
+          unless (M.null old) $ save aside old
+          unpackPictures icons (dropExtension (takeFileName file)) bundle
+        case done of
+          Left e -> complain news ("Nothing was imported: " <> T.pack (show (e :: IOException)))
+          Right new -> do
+            s <- scene
+            changed <- atomically (takeIn (deckNow s) new station)
+            when (deckNow s `elem` changed) $ do
+              modifyIORef' history (take 200 . (("import", layout (viewNow s), page (viewNow s)) :))
+              writeIORef lastEdit Nothing
+            complain news ("The pages in " <> plainly (T.pack (takeFileName file)) <> " are in"
+              <> (if M.null old then "." else ". Those you had are in " <> T.pack aside <> "."))
+  on importButton "clicked" $ hidePopover pop >> pickSettings window Nothing (\file -> openPages file >>= \case
+    Left why -> complain news ("Nothing was imported. " <> plainly (T.pack why))
+    Right bundle
+      | M.null (bundlePages bundle) -> complain news ("Nothing was imported: there are no pages in " <> plainly (T.pack (takeFileName file)) <> ".")
+      | otherwise -> review window (T.pack (takeFileName file)) bundle (bringIn file bundle))
   exportButton <- textButton "Export…"
   tooltip exportButton "Save all pages of every deck in a file. Pictures are not in it, only where they are."
-  on exportButton "clicked" $ pickSettings window (Just "powerdeck-pages.json") $ \file -> do
+  on exportButton "clicked" $ hidePopover pop >> pickSettings window (Just "powerdeck-pages.json") (\file -> do
     now <- atomically (settingsNow station)
     try (replaceFile file (encodeSettings now)) >>= \case
       Left e -> complain news ("Could not export your pages: " <> T.pack (show (e :: IOException)))
-      Right () -> complain news ("Your pages are saved in " <> T.pack file <> ".")
+      Right () -> complain news ("Your pages are saved in " <> T.pack file <> "."))
+  bundleButton <- textButton "Export with Pictures…"
+  tooltip bundleButton "Save all pages of every deck with their pictures in one zip file, for another computer or someone else"
+  on bundleButton "clicked" $ hidePopover pop >> pickSettings window (Just "powerdeck-pages.zip") (\file -> do
+    now <- atomically (settingsNow station)
+    -- There may be a lot of pictures, so not while the window waits.
+    void $ forkIO $ try (bundled now >>= \(zip', lost) -> lost <$ replaceFile file (toStrict zip')) >>= \case
+      Left e -> complain news ("Could not export your pages: " <> T.pack (show (e :: IOException)))
+      Right lost -> complain news ("Your pages and their pictures are in " <> T.pack file
+        <> ". So are your commands and texts: look those over before you give it to anyone."
+        <> (if null lost then "" else " These pictures could not be read, and are not in it: " <> T.intercalate ", " (map T.pack lost) <> ".")))
   append deckBox =<< row 6 [importButton <$ expandX importButton, exportButton <$ expandX exportButton]
+  append deckBox bundleButton
 
   quitButton <- textButton "Quit PowerDeck"
   on quitButton "clicked" $ quit app
@@ -838,6 +858,50 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
   _ <- tick
   pure appear
 
+
+-- | Shows what pages from elsewhere can do, before any of it is taken over.
+review :: Object -> Text -> Bundle -> IO () -> IO ()
+review window file bundle goAhead = do
+  w <- dialogOver window "Import Pages" 640 (if null things then 260 else 620)
+  trust <- text "Only import pages if you trust where they come from." >>= \l -> l <$ (styled ["big"] l >> wrapping 60 l)
+  why <- text ("The keys in " <> plainly file <> " can do anything on this computer that you can: run programs, and press keys and type in your applications.")
+  wrapping 70 why
+  what <- text $ if null things then "None of these keys do, though. They only change what the deck shows."
+    else "This is everything they do outside of the deck. If there is anything here that you do not understand, do not import it."
+  wrapping 70 what
+  shown' <- readOnly listing
+  styled ["field"] shown'
+  list <- scrolling shown'
+  expandY list
+  visible list (not (null things))
+  undoable <- hint ("The pages you have for the same deck are replaced. They are put aside in a file first."
+    <> (if M.null (bundlePictures bundle) then "" else " " <> T.pack (show (M.size (bundlePictures bundle))) <> " pictures come with the new ones."))
+  wrapping 70 undoable
+  cancel' <- textButton "Cancel"
+  yes <- textButton "Import"
+  unless (null things) $ styled ["destructive-action"] yes
+  on cancel' "clicked" $ destroyWindow w
+  on yes "clicked" $ destroyWindow w >> goAhead
+  onKeys w "Escape" $ destroyWindow w
+  buttons <- row 8 [pure cancel', pure yes]
+  atEnd buttons
+  all' <- column 12 [pure trust, pure why, pure what, pure list, pure undoable, pure buttons]
+  styled ["review"] all'
+  setWindowChild w all'
+  present w
+  void (grabFocus cancel')
+  where
+    things = doings (bundlePages bundle)
+    listing = T.intercalate "\n\n" (filter (not . T.null)
+      [ part "COMMANDS THAT ARE RUN" [(d, c) | d <- things, Run c <- [doingWhat d]]
+      , part "TEXT THAT IS TYPED" [(d, c) | d <- things, TypeText c <- [doingWhat d]]
+      , part "KEYS THAT ARE PRESSED" [(d, c) | d <- things, PressKeys c <- [doingWhat d]] ])
+    part title ds | null ds = ""
+                  | otherwise = T.intercalate "\n" ((title <> " (" <> T.pack (show (length ds)) <> ")") : concatMap one ds)
+    one (d, c) = [ "", (if M.size (bundlePages bundle) > 1 then "Deck " <> plainly (T.pack (doingDeck d)) <> ", " else "")
+        <> plainly (doingPage d) <> ", key " <> T.pack (show (doingKey d))
+        <> maybe "" (\n -> ", state " <> T.pack (show n)) (doingState d) <> ":"
+      , "    " <> plainly c ]
 
 -- Pieces ------------------------------------------------------------------------
 

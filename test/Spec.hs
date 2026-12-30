@@ -10,6 +10,8 @@ import Control.Monad
 import Data.Aeson (decodeStrict)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
+import Data.ByteString.Char8 qualified as BC
+import Data.ByteString.Lazy qualified as BL
 import Data.Foldable (toList)
 import Data.IORef
 import Data.List qualified
@@ -26,7 +28,7 @@ import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory
 import System.Environment (setEnv)
 import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
-import System.FilePath ((</>))
+import System.FilePath (takeFileName, (</>))
 import System.IO (IOMode (ReadWriteMode), hClose, hFlush)
 import System.Process (readProcess)
 import System.Timeout (timeout)
@@ -35,6 +37,7 @@ import Text.Printf (printf)
 
 import PowerDeck
 import PowerDeck.Autostart
+import PowerDeck.Bundle
 import PowerDeck.Command
 import PowerDeck.Daemon
 import PowerDeck.Deck
@@ -53,6 +56,7 @@ import PowerDeck.Protocol
 import PowerDeck.Settings
 import PowerDeck.Station
 import PowerDeck.Transport
+import PowerDeck.Zip
 
 main :: IO ()
 main = do
@@ -463,6 +467,97 @@ main = do
         atomically (dimOrWake st)
         M.elems <$> rests `shouldReturn` [Awake, Awake]
 
+    describe "zip files" $ do
+      let content z = [(n, c) | (n, _, c) <- z]
+          some = [("pages.json", True, B.concat (replicate 500 "hello ")), ("icons/\228 \1078.png", False, B.pack [0 .. 255]), ("empty", True, "")]
+      it "come back as they were" $
+        fmap content (unzipped (BL.toStrict (zipped some))) `shouldBe` Right [(n, Right b) | (n, _, b) <- some]
+      it "can be read by others, and theirs by us" $ do
+        createDirectoryIfMissing True "dist-newstyle"
+        BL.writeFile "dist-newstyle/ours.zip" (zipped some)
+        said <- readProcess "python3" ["-c", "import zipfile; z = zipfile.ZipFile('dist-newstyle/ours.zip'); assert z.testzip() is None; print([(ascii(i.filename), i.file_size) for i in z.infolist()]); w = zipfile.ZipFile('dist-newstyle/theirs.zip', 'w', zipfile.ZIP_DEFLATED); w.writestr('a/b.txt', 'x' * 9999); w.comment = b'PK' * 40; w.close()"] ""
+        said `shouldBe` "[(\"'pages.json'\", 3000), (\"'icons/\\\\xe4 \\\\u0436.png'\", 256), (\"'empty'\", 0)]\n"
+        fmap content . unzipped <$> B.readFile "dist-newstyle/theirs.zip" `shouldReturn` Right [("a/b.txt", Right (BC.replicate 9999 'x'))]
+      it "do not crash when damaged, or unpack more than they say" $ do
+        let good = BL.toStrict (zipped some)
+            bad b = either (const True) (any (\(_, _, c) -> either (const True) (const False) c)) (unzipped b)
+            forced b = either length (sum . map (\(_, _, c) -> either length B.length c)) (unzipped b)
+        forM_ [0, 7 .. B.length good - 1] $ \n -> do
+          bad (B.take n good) `shouldBe` True
+          _ <- evaluate (forced (B.take n good <> B.map complement8 (B.take 1 (B.drop n good)) <> B.drop (n + 1) good))
+          pure ()
+        -- 100 MB of nothing that says it is 10 bytes.
+        let bomb = BL.toStrict (zipped [("x", True, B.replicate 100000000 0)])
+            lie = B.pack [0x0a, 0, 0, 0]
+            central = B.length bomb - 22 - 47
+            small = B.take (central + 24) bomb <> lie <> B.drop (central + 28) bomb
+        fmap content (unzipped small) `shouldBe` Right [("x", Left "it is larger than it says")]
+
+    describe "pages with their pictures" $ do
+      let there = "dist-newstyle/bundle"
+          face' as i = Face plain { icon = i } as
+          withIcons is = blank { pages = M.fromList [(1, M.fromList [(Key k, Button 1 (M.singleton 1 (face' [] (Just i)))) | (k, i) <- zip [0 ..] is])] }
+          iconsOf s = [i | l <- M.elems s, p' <- M.elems (pages l), b <- M.elems p', f <- M.elems (faces b), Just i <- [icon (look f)]]
+          clean = removePathForcibly there >> createDirectoryIfMissing True (there </> "a") >> createDirectoryIfMissing True (there </> "b")
+      it "go into one file and come out elsewhere, looking the same" $ do
+        clean
+        copyFile (fixture "moving.webp") (there </> "a/x.webp") >> copyFile (fixture "moving.gif") (there </> "b/X.webp") >> copyFile (fixture "star.svg") (there </> "b/s.svg")
+        let s = M.singleton "A" (withIcons [there </> "a/x.webp", there </> "b/X.webp", there </> "b/s.svg", there </> "a/x.webp", "/gone.png"])
+        (zip', lost) <- bundled s
+        lost `shouldBe` ["/gone.png"]
+        BL.writeFile (there </> "p.zip") zip'
+        Right b <- openPages (there </> "p.zip")
+        M.keys (bundlePictures b) `shouldBe` ["icons/X-2.webp", "icons/s.svg", "icons/x.webp"]
+        new <- unpackPictures (there </> "out") "p" b
+        let is = iconsOf new
+        map takeFileName is `shouldBe` ["x.webp", "X-2.webp", "s.svg", "x.webp", "gone.png"]
+        forM_ (zip is ["a/x.webp", "b/X.webp", "b/s.svg", "a/x.webp"]) $ \(i, was) -> (==) <$> B.readFile i <*> B.readFile (there </> was) `shouldReturn` True
+        -- Again is the same place, but other pictures of that name get their own.
+        (iconsOf <$> unpackPictures (there </> "out") "p" b) `shouldReturn` is
+        others <- iconsOf <$> unpackPictures (there </> "out") "p" b { bundlePictures = M.map (<> "!") (bundlePictures b) }
+        take 1 others `shouldBe` [there </> "out/p-2/x.webp"]
+        B.readFile (head is) `shouldNotReturn` ""
+      it "cannot put anything anywhere else" $ do
+        clean
+        let evil = ["../../evil.png", "/tmp/powerdeck-evil.png", "icons/../../evil2.png", "icons/..\\evil3.png"]
+            s = M.singleton "A" (withIcons evil)
+        BL.writeFile (there </> "p.zip") (zipped (("pages.json", True, encodeSettings s) : [(e, False, "x") | e <- evil]))
+        Right b <- openPages (there </> "p.zip")
+        new <- unpackPictures (there </> "out") "../.." b
+        out <- canonicalizePath (there </> "out")
+        forM_ (iconsOf new) $ \i -> do
+          real <- canonicalizePath i
+          (out <> "/") `Data.List.isPrefixOf` real `shouldBe` True
+          readFile i `shouldReturn` "x"
+        doesFileExist "/tmp/powerdeck-evil.png" `shouldReturn` False
+      it "take nothing that is not a picture, and nothing without pages" $ do
+        clean
+        let s = M.singleton "A" (withIcons ["icons/run.sh"])
+        BL.writeFile (there </> "p.zip") (zipped [("pages.json", True, encodeSettings s), ("icons/run.sh", False, "x")])
+        openPages (there </> "p.zip") `shouldReturn` Left "p.zip: icons/run.sh is not a picture"
+        BL.writeFile (there </> "p.zip") (zipped [("readme", False, "x")])
+        openPages (there </> "p.zip") `shouldReturn` Left "p.zip: there are no pages in it"
+      it "may have been packed again by hand, or be plain settings" $ do
+        clean
+        let s = M.singleton "A" (withIcons ["icons/a.png"])
+        BL.writeFile (there </> "p.zip") (zipped [("mine/pages.json", True, encodeSettings s), ("mine/icons/a.png", False, "x")])
+        openPages (there </> "p.zip") `shouldReturn` Right (Bundle s (M.singleton "icons/a.png" "x"))
+        Right old <- openPages (fixture "settings-v2.json")
+        (M.keys (bundlePages old), bundlePictures old) `shouldBe` (["CL01A0"], M.empty)
+      it "say all that they do, also in states not on show" $ do
+        let l = blank { pages = M.singleton 1 (M.singleton (Key 2) (Button 1 (M.fromList
+                  [(1, face' [Brighten 5, GoTo 1] Nothing), (2, face' [Run "rm -rf ~", PressKeys "enter", TypeText "hi"] Nothing)]))) }
+        [(doingKey d, doingState d, doingWhat d) | d <- doings (M.singleton "A" l)]
+          `shouldBe` [(3, Just 2, Run "rm -rf ~"), (3, Just 2, PressKeys "enter"), (3, Just 2, TypeText "hi")]
+      it "cannot hide what they do" $ do
+        plainly "echo hi\nrm\tx" `shouldBe` "echo hi\9166rm\8677x"
+        plainly "a\8238b\8203c\160d\27[2J" `shouldBe` "a\\u{202e}b\\u{200b}c\\u{a0}d\\u{1b}[2J"
+        plainly "Gr\252\223e \1078 \128512" `shouldBe` "Gr\252\223e \1078 \128512"
+      it "cannot have a device read as a picture" $
+        timeout 5000000 (drawLookAt 1 72 plain { icon = Just "/dev/zero" }) >>= \r -> case r of
+          Just (Left why) -> why `shouldBe` "/dev/zero is not a file"
+          _ -> expectationFailure "it was read"
+
     describe "pages for applications" $ do
       let v0 = renamePage 3 "Kate" (addPage (addPage (open blank))) `at` 1
           at v n = v { page = n }
@@ -701,6 +796,9 @@ atomicModifyIORef'_ r f = atomicModifyIORef' r (\a -> (f a, ()))
 
 renamed :: View -> View
 renamed = renamePage 2 "\1052\1091\1079\1099\1082\1072 \"x\""
+
+complement8 :: Word8 -> Word8
+complement8 = (255 -)
 
 fixture :: FilePath -> FilePath
 fixture = ("test/fixtures/" <>)

@@ -37,7 +37,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - **Record** keystrokes by pressing them.
 - Choose the application a page belongs to from those you have open, on every workspace.
-- **Import and Export** all pages, in the Deck menu.
+- **Import and Export** all pages, with their pictures if you like, in the Deck menu. You see what imported keys can do before they are in. See "Sharing pages" below.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck. All but keystrokes and text: those would go to PowerDeck itself, which has the focus then.
 
@@ -201,12 +201,31 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 - KDE may let only an installed PowerDeck do this, because it goes by the launcher entry. The window does it there, `powerdeck run` may not.
 - GNOME on Wayland offers neither, and the Flatpak cannot do it in KDE.
 
+## Sharing pages
+
+All in the Deck menu, for another computer or for other people:
+
+| Button               | Makes                                                          |
+|----------------------|----------------------------------------------------------------|
+| Export with Pictures | a zip file with every page of every deck, and all their icons  |
+| Export               | a `.json` file with the pages alone, and where their icons are |
+| Import               | takes either, and files exported by streamdeck-ui              |
+
+**Only import pages if you trust where they come from.** Their keys can run any command, as you. So before anything is imported, PowerDeck shows every command they can run, every text they can type and every key they can press, also in states that are not on show. Hidden characters are made visible. If there is anything you do not understand, do not import it.
+
+Before you give yours to anyone, look them over too: your commands and texts are in there as they are.
+
+- Each deck gets the pages made for it. If there are only one deck's, and you do not have that deck, they go to the one on show.
+- They replace the pages that deck had. Undo brings those back, and they are also put aside in `settings.before-import.json`, next to PowerDeck's settings.
+- Icons go in a folder of their own in `~/.local/share/powerdeck/icons`. Nothing there is ever replaced.
+- The zip file is an ordinary one, with `pages.json` and a folder `icons`.
+- Fonts are not in it. If one is missing, the default is used.
+
 ## Coming from streamdeck-ui
 
 PowerDeck starts with the pages in `~/.streamdeck_ui.json`, from streamdeck-ui or streamdeck-linux-gui. Its own settings are in `~/.config/powerdeck/settings.json`, but changes are worked into the old file too, so you can go back and forth.
 
-- For pages from another computer, or a file streamdeck-ui exported, use Import in the Deck menu. Each deck gets the pages made for it. If the file has just one deck's, and you do not have that deck, they go to the one on show. What you had is put aside first, in `settings.before-import.json` next to PowerDeck's settings.
-- Export saves the pages, but not the pictures, only where they are.
+- It takes over only the file of this computer by itself. For one that streamdeck-ui exported, use Import: see "Sharing pages" above.
 - Only what you changed is changed there, and the file as it was is kept, with `.before-powerdeck` on the end.
 - What the old program changes is taken over when PowerDeck next starts.
 - Use one at a time. If both change the file at once, PowerDeck's version wins and the other is kept with `.conflict` on the end.
@@ -314,6 +333,12 @@ does both in KDE's Wayland session, with `cbits/kde.c`.
 
 `Settings`  
 PowerDeck's own file, readable JSON.
+
+`Bundle`  
+pages with their pictures in one file, and what they can do.
+
+`Zip`  
+the little of the zip format that takes.
 
 `Autostart`  
 starting at login, by an entry in the desktop's autostart folder.

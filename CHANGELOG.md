@@ -3,9 +3,12 @@
 ## 0.1.5.0
 
 - Import and Export in the Deck menu, for PowerDeck's own files and streamdeck-ui's
+- Export with Pictures puts all pages and their icons in one zip file
+- Before anything is imported, a warning, and a list of every command it can run, text it can type and key it can press
 - Dim the deck, or wake it, from the icon in the status bar
 - Keystrokes can be keys only some keyboards have, by streamdeck-ui's names for them, such as `calc`, `mail`, `undo` and `102nd`
-- The library: `View` has a new field, `rest`
+- Only files are read as pictures, not devices, and none over 200 MB
+- The library: new modules Bundle and Zip, and `View` has a new field, `rest`
 
 ## 0.1.4.0
 

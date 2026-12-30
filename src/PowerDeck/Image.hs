@@ -39,7 +39,8 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe)
 
-import System.IO.Error (isDoesNotExistError, isPermissionError)
+import System.IO.Error (isDoesNotExistError, isPermissionError, isUserError, ioeGetErrorString)
+import System.Posix.Files (fileSize, getFileStatus, isRegularFile)
 
 import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
@@ -92,7 +93,7 @@ drawLookAt scale deckSide l = do
   let side = scale * deckSide
   bare <- case icon l of
     Nothing   -> pure (Right (still (generateImage (\_ _ -> background l) side side)))
-    Just path -> try (B.readFile path) >>= \case
+    Just path -> try (readPicture path) >>= \case
       Left e  -> pure (Left (unreadable path e))
       Right b -> first ((path <> ": ") <>) <$> decode side (fitSquare (background l) side) b
   traverse (letter scale deckSide l) bare
@@ -105,10 +106,20 @@ letter scale deckSide l film = case label l of
     written <- drawLabel scale (scale * deckSide) t
     traverseFrames (evaluate . over written) film
 
+-- | Settings may come from anyone, and so name anything: only files will do, not
+-- devices, which can go on for ever.
+readPicture :: FilePath -> IO ByteString
+readPicture path = do
+  s <- getFileStatus path
+  if not (isRegularFile s) then ioError (userError (path <> " is not a file"))
+    else if fileSize s > 200 * 1000 * 1000 then ioError (userError (path <> " is too large for a picture"))
+    else B.readFile path
+
 unreadable :: FilePath -> IOException -> String
 unreadable path e
   | isDoesNotExistError e = "there is no file " <> path
   | isPermissionError e   = "not allowed to read " <> path
+  | isUserError e         = ioeGetErrorString e
   | otherwise             = show e
 
 -- | Lays one picture over another of the same size.

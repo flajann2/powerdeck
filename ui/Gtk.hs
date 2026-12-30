@@ -67,6 +67,7 @@ foreign import ccall safe "gtk_menu_button_new" menuButton :: IO Object
 foreign import ccall safe "gtk_menu_button_set_label" c_menuLabel :: Object -> CString -> IO ()
 foreign import ccall safe "gtk_menu_button_set_popover" setPopover :: Object -> Object -> IO ()
 foreign import ccall safe "gtk_popover_new" popover :: IO Object
+foreign import ccall safe "gtk_popover_popdown" hidePopover :: Object -> IO ()
 foreign import ccall safe "gtk_popover_set_child" setPopoverChild :: Object -> Object -> IO ()
 foreign import ccall safe "gtk_entry_new" entry :: IO Object
 foreign import ccall safe "gtk_entry_set_placeholder_text" c_placeholder :: Object -> CString -> IO ()
@@ -144,6 +145,16 @@ foreign import ccall safe "ui_pick_icon" c_pickIcon :: Object -> CString -> FunP
 foreign import ccall safe "ui_picked_icon" c_pickedIcon :: Object -> Object -> IO CString
 foreign import ccall safe "ui_pick_settings" c_pickSettings :: Object -> CString -> FunPtr (Object -> Object -> Ptr () -> IO ()) -> IO ()
 foreign import ccall safe "ui_picked_settings" c_pickedSettings :: Object -> Object -> CInt -> IO CString
+foreign import ccall safe "gtk_window_new" newWindow :: IO Object
+foreign import ccall safe "gtk_window_set_modal" c_modal :: Object -> CInt -> IO ()
+foreign import ccall safe "gtk_window_set_transient_for" c_transient :: Object -> Object -> IO ()
+foreign import ccall safe "gtk_window_destroy" destroyWindow :: Object -> IO ()
+foreign import ccall safe "gtk_window_set_default_widget" defaultWidget :: Object -> Object -> IO ()
+foreign import ccall safe "gtk_text_view_set_editable" c_editable :: Object -> CInt -> IO ()
+foreign import ccall safe "gtk_text_view_set_cursor_visible" c_cursor :: Object -> CInt -> IO ()
+foreign import ccall safe "gtk_text_view_set_wrap_mode" c_wrapMode :: Object -> CInt -> IO ()
+foreign import ccall safe "gtk_text_view_set_monospace" c_monospace :: Object -> CInt -> IO ()
+foreign import ccall safe "gtk_widget_grab_focus" grabFocus :: Object -> IO CInt
 foreign import ccall safe "ui_css" c_css :: CString -> IO ()
 foreign import ccall safe "g_free" c_free :: Ptr a -> IO ()
 foreign import ccall safe "g_object_unref" unref :: Object -> IO ()
@@ -386,6 +397,24 @@ setFont b t = with' t (c_setFont b)
 
 getFont :: Object -> IO Text
 getFont b = maybe mempty id <$> (owned =<< c_getFont b)
+
+-- | A window over another, which has to be dealt with first.
+dialogOver :: Object -> Text -> Int -> Int -> IO Object
+dialogOver window title a b = do
+  w <- newWindow
+  windowTitle w title
+  windowSize w a b
+  c_transient w window
+  w <$ c_modal w 1
+
+-- | Text to read and copy, not to change. Breaks lines anywhere, so that all of
+-- it can be seen.
+readOnly :: Text -> IO Object
+readOnly t = do
+  v <- textView
+  c_editable v 0 >> c_cursor v 0 >> c_wrapMode v 3 >> c_monospace v 1
+  b <- textBuffer v
+  v <$ setBuffer b t
 
 scrolling :: Object -> IO Object
 scrolling child = do

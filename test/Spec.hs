@@ -345,6 +345,18 @@ main = do
       it "come forward with them, or by their name" $ do
         map (\a -> page (forApplication a v1)) ["Firefox", "org.mozilla.firefox", "org.kde.kate", "kitty", ""] `shouldBe` [2, 2, 3, 1, 1]
         page (forApplication "kitty" (v1 `at` 3)) `shouldBe` 3
+      it "go again with them, back to the page before" $ do
+        let run = map page . drop 1 . scanl (flip forApplication) v1
+            turned = (forApplication "firefox" v1) { page = 3 }
+        run ["firefox", "kitty"] `shouldBe` [2, 1]
+        run ["firefox", ""] `shouldBe` [2, 1]
+        -- From one to the other, then to neither: the page before both.
+        run ["firefox", "kate", "kitty", "kate", ""] `shouldBe` [2, 3, 1, 3, 1]
+        -- A page someone has turned to stays, and is the one to go back to.
+        page (forApplication "kitty" turned) `shouldBe` 3
+        map page (scanl (flip forApplication) (turned { page = 1 }) ["firefox", ""]) `shouldBe` [1, 2, 1]
+        -- What is saved is the page before, not the one that came forward.
+        firstPage (remembered (forApplication "firefox" v1)) `shouldBe` 1
       it "are one for each application" $ do
         pageApps (layout (givePage 1 (Just "Firefox") v1)) `shouldBe` M.fromList [(1, "Firefox")]
         pageApps (layout (givePage 2 Nothing v1)) `shouldBe` M.empty
@@ -353,7 +365,7 @@ main = do
         decodeSettings (encodeSettings (M.singleton "A" (layout v1))) `shouldBe` Right (M.singleton "A" (layout v1))
       it "follow what each desktop says" $ do
         map hyprlandEvent ["activewindow>>firefox,A, title", "activewindow>>,", "activewindowv2>>55", "workspace>>2"]
-          `shouldBe` [Just "firefox", Nothing, Nothing, Nothing]
+          `shouldBe` [Just "firefox", Just "", Nothing, Nothing]
         swayEvent "{\"change\":\"focus\",\"container\":{\"app_id\":\"foot\"}}" `shouldBe` Just "foot"
         swayEvent "{\"change\":\"focus\",\"container\":{\"app_id\":null,\"window_properties\":{\"class\":\"XTerm\"}}}" `shouldBe` Just "XTerm"
         swayEvent "{\"change\":\"title\",\"container\":{\"app_id\":\"foot\"}}" `shouldBe` Nothing
@@ -374,10 +386,10 @@ main = do
           when (asked == "j/activewindow") $ B.hPut h "{\"class\": \"kitty\", \"title\": \"x\"}"
           hClose h
         _ <- serving ".socket2.sock" $ \h ->
-          B.hPut h "workspace>>2\nactivewindow>>kitty,x\nactivewindow>>firefox,Hi, there\nactivewindow>>,\nactivewindow>>firefox,Other\nactivewindow>>kitty,x\n" >> hFlush h >> threadDelay 3000000
+          B.hPut h "workspace>>2\nactivewindow>>kitty,x\nactivewindow>>firefox,Hi, there\nactivewindow>>,\nactivewindow>>firefox,Other\nactivewindow>>kitty,x\nactivewindow>>,\n" >> hFlush h >> threadDelay 3000000
         race_ (watchFocus (Hyprland folder) (atomically . writeTChan heard)) $ do
-          got <- timeout 2000000 (replicateM 3 (atomically (readTChan heard)))
-          got `shouldBe` Just ["kitty", "firefox", "kitty"]
+          got <- timeout 2000000 (replicateM 4 (atomically (readTChan heard)))
+          got `shouldBe` Just ["kitty", "firefox", "kitty", ""]
 
     describe "serving a layout" $ do
       let say t = plain { label = Just (Label t "" 14 (PixelRGB8 255 255 255) Centred Middle) }

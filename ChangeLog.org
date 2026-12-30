@@ -3,7 +3,8 @@
 ** 0.1.4.0
    + Keys press keys and type text, in the application that has the focus. Record them
      in the window, or write them as in streamdeck-ui. On Hyprland, Sway, KDE and X11
-   + Pages can belong to an application, and come forward with it
+   + Pages can belong to an application, and come forward with it. When it
+     loses the focus, the page before comes back
 
 ** 0.1.3.0
    + Postillon, for the plugins, comes from Hackage, version 0.2

@@ -92,9 +92,10 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
 settingsNow :: Station -> STM Settings
 settingsNow station = traverse (fmap remembered . readTVar) . M.delete "" =<< readTVar (views station)
 
--- | Shows the page of an application on every deck that has one for it.
+-- | Has every deck show what goes with the application that has the focus now.
+-- Empty is for none.
 follow :: Station -> Text -> STM ()
 follow station app = readTVar (views station) >>= mapM_ (\v -> do
   before <- readTVar v
   let after = forApplication app before
-  when (page after /= page before) $ writeTVar v after)
+  when (after /= before) $ writeTVar v after)

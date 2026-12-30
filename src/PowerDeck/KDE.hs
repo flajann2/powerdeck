@@ -64,14 +64,15 @@ keyNamed n = withCString n c_named
 kdeWatchable :: IO Bool
 kdeWatchable = bracket c_watcher c_watcherFree (pure . (/= nullPtr))
 
--- | Tells of the application with the focus, now and after anything changes.
+-- | Tells of the application with the focus, now and after anything changes, or
+-- an empty name if there is none.
 -- Returns when KWin has gone.
 watchKDE :: (Text -> IO ()) -> IO ()
 watchKDE tell = bracket c_watcher c_watcherFree $ \p -> unless (p == nullPtr) $ do
   fd <- Fd <$> c_fd p
   let go = do
         app <- c_app p
-        unless (app == nullPtr) $ B.packCString app >>= tell . decodeUtf8With lenientDecode
+        tell . decodeUtf8With lenientDecode =<< if app == nullPtr then pure B.empty else B.packCString app
         threadWaitRead fd
         well <- c_read p
         when (well >= 0) go

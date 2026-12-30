@@ -16,14 +16,15 @@ module PowerDeck.Focus
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (withAsync)
+import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
 import Data.Aeson
-import Data.Aeson.Types (parseMaybe)
+import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as B
 import Data.Foldable (asum)
-import Data.IORef
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -72,16 +73,23 @@ findDesktop = do
     exists path = bracket (connected path) close (const (pure True))
 
 -- | Tells of the application that has the focus now, and of each that gets it
--- from then on. Goes on until stopped, also if the desktop goes away for a while.
+-- from then on, or an empty name when none has. Goes on until stopped, also if
+-- the desktop goes away for a while.
 watchFocus :: Desktop -> (Text -> IO ()) -> IO a
 watchFocus desktop tell = do
-  before <- newIORef Nothing
-  let heard app = unless (T.null app) $ do
-        was <- readIORef before
-        when (was /= Just app) $ writeIORef before (Just app) >> tell app
-  forever $ do
-    _ <- try (watch heard) :: IO (Either IOException ())
-    threadDelay 3000000
+  heard <- newTQueueIO
+  let listening = forever $ do
+        _ <- try (watch (atomically . writeTQueue heard)) :: IO (Either IOException ())
+        threadDelay 3000000
+      go said = do
+        app <- atomically (readTQueue heard)
+        -- On the way from one window to another there is often none for a moment.
+        passing <- if T.null app then followed else pure False
+        if passing || Just app == said then go said else tell app >> go (Just app)
+      followed = do
+        time <- registerDelay 400000
+        atomically ((False <$ (readTVar time >>= check)) `orElse` (True <$ peekTQueue heard))
+  withAsync listening $ \_ -> go Nothing
   where
     watch heard = case desktop of
       Hyprland folder -> bracket (connected (folder </> ".socket2.sock") >>= (`socketToHandle` ReadMode)) hClose $ \h -> do
@@ -91,12 +99,15 @@ watchFocus desktop tell = do
         mapM_ heard (decodeStrict now >>= parseMaybe (withObject "window" (.: "class")))
         eachLine h (mapM_ heard . hyprlandEvent)
       Sway -> do
-        tree <- answer "swaymsg" ["-t", "get_tree", "-r"]
-        mapM_ heard (decodeStrict tree >>= swayFocused)
-        following "swaymsg" ["-r", "-m", "-t", "subscribe", "[\"window\"]"] (mapM_ heard . swayEvent)
+        let look = answer "swaymsg" ["-t", "get_tree", "-r"] >>= \tree ->
+              heard (fromMaybe "" (decodeStrict tree >>= swayFocused))
+        look
+        -- It says which window gets the focus, but not that there is none left.
+        following "swaymsg" ["-r", "-m", "-t", "subscribe", "[\"window\", \"workspace\"]"] $ \line ->
+          maybe (when (swayMayLeaveNone line) look) heard (swayEvent line)
       KDE -> watchKDE heard
       X11 -> following "xprop" ["-root", "-spy", "_NET_ACTIVE_WINDOW"] $ \line ->
-        forM_ (listToMaybe [w | w <- B.words line, "0x" `B.isPrefixOf` w, w /= "0x0"]) $ \w -> do
+        forM_ (listToMaybe [w | w <- B.words line, "0x" `B.isPrefixOf` w]) $ \w -> if w == "0x0" then heard "" else do
           said <- try (answer "xprop" ["-id", B.unpack (B.filter (/= ',') w), "WM_CLASS"])
           mapM_ heard (either (\e -> const Nothing (e :: IOException)) x11Class said)
 
@@ -121,15 +132,20 @@ text = decodeUtf8With lenientDecode
 
 -- | @activewindow>>class,title@. Both are empty when nothing has the focus.
 hyprlandEvent :: ByteString -> Maybe Text
-hyprlandEvent line = case B.stripPrefix "activewindow>>" line of
-  Just rest | app <- B.takeWhile (/= ',') rest, not (B.null app) -> Just (text app)
-  _ -> Nothing
+hyprlandEvent line = text . B.takeWhile (/= ',') <$> B.stripPrefix "activewindow>>" line
 
 swayEvent :: ByteString -> Maybe Text
 swayEvent line = decodeStrict line >>= parseMaybe (withObject "event" $ \o -> do
   change <- o .: "change"
   guard (change == ("focus" :: Text))
   o .: "container") >>= swayApp
+
+-- | A window closed, or another workspace came up, which may be an empty one.
+swayMayLeaveNone :: ByteString -> Bool
+swayMayLeaveNone line = fromMaybe False $ decodeStrict line >>= parseMaybe (withObject "event" $ \o -> do
+  change <- o .: "change"
+  workspace <- o .:? "current" :: Parser (Maybe Value)
+  pure (change == ("close" :: Text) || change == "focus" && workspace /= Nothing))
 
 -- | Wayland's name for it, or X11's if it is an X11 application.
 swayApp :: Value -> Maybe Text

@@ -113,8 +113,9 @@ data Works = Works
 -- | Brings each application's page forward along with it.
 attention :: Works -> IO ()
 attention w = forM_ (desktop w) $ \d -> watchFocus d $ \app ->
+  -- Coming here is to change the page that is on show, so it stays.
   unless (app `elem` ourselves) $ atomically $ do
-    modifyTVar' (used w) (S.insert app)
+    unless (T.null app) $ modifyTVar' (used w) (S.insert app)
     follow (station w) app
 
 -- | What desktops call this window.
@@ -366,7 +367,9 @@ build Works { station, news, leaving, tell, desktop, used } app = do
   on1 belongs "notify::selected" $ \_ -> unlessFilling $ do
     s <- scene
     n <- getChoice belongs
-    forM_ (listToMaybe (drop n (owners s))) $ \(a, _) -> edit "application" (\s' -> givePage (page (viewNow s')) a)
+    forM_ (listToMaybe (drop n (owners s))) $ \(a, _) -> edit "application" $ \s' ->
+      -- The page is called after it too. A name given later does not undo the choice.
+      let n' = page (viewNow s') in maybe id (renamePage n') a . givePage n' a
   belongsRow <- row 10 [text "Comes forward with", pure belongs]
   centred belongsRow
   visible belongsRow (isJust desktop)

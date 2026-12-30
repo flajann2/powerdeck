@@ -102,6 +102,7 @@ data View = View
   { layout :: Layout
   , page   :: Int
   , level  :: Int
+  , lent   :: Maybe (Int, Int)    -- ^ The page an application brought forward, and the one before
   } deriving (Eq, Show)
 
 -- | Things to do outside the layout itself.
@@ -112,7 +113,7 @@ data Effect
 
 open :: Layout -> View
 open l = View l (if M.member (firstPage l) (pages l) then firstPage l
-                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l)
+                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l) Nothing
 
 current :: View -> Page
 current v = fromMaybe M.empty (M.lookup (page v) (pages (layout v)))
@@ -135,21 +136,33 @@ nextPage v = maybe v (\(n, _) -> v { page = n }) (following <|> M.lookupMin ever
     everyPage = pages (layout v)
     following = M.lookupGT (page v) everyPage
 
--- | The page that belongs to an application, if one does: because it has been
--- given to it, or else because it is called the same. With no page for it, what
--- is on show stays.
+-- | For when an application gets the focus. Its page comes forward, if it has
+-- one: because it has been given to it, or else because it is called the same.
+-- If it has none, or nothing has the focus, the page from before comes back.
+-- That is not the page of another application, and if someone has turned the
+-- page meanwhile, it stays as it is.
 forApplication :: Text -> View -> View
-forApplication app v = fromMaybe v $ do
-  let l = layout v
-      given = [n | (n, a) <- M.toList (pageApps l), sameApp a app]
-      called = [n | (n, t) <- M.toList (pageNames l), M.notMember n (pageApps l), sameApp t app]
+forApplication app v = fromMaybe back $ do
   n <- listToMaybe (given ++ called)
-  goTo n v
+  there <- goTo n v
+  Just there { lent = if n == before then Nothing else Just (n, before) }
+  where
+    l = layout v
+    given = [n | (n, a) <- M.toList (pageApps l), sameApp a app]
+    called = [n | (n, t) <- M.toList (pageNames l), M.notMember n (pageApps l), sameApp t app]
+    before = ownPage v
+    back = (fromMaybe v (goTo before v)) { lent = Nothing }
+
+-- | The page on show, or if that is there for an application, the one before.
+ownPage :: View -> Int
+ownPage v = case lent v of
+  Just (n, before) | n == page v, M.member before (pages (layout v)) -> before
+  _ -> page v
 
 -- | Applications go by names such as @firefox@, @Blender@ or @org.kde.kate@,
 -- which is also just @kate@.
 sameApp :: Text -> Text -> Bool
-sameApp a b = not (T.null x) && (x == y || final x == y || x == final y)
+sameApp a b = not (T.null x || T.null y) && (x == y || final x == y || x == final y)
   where
     (x, y) = (T.toCaseFold (T.strip a), T.toCaseFold (T.strip b))
     final t = case T.splitOn (T.pack ".") t of
@@ -174,7 +187,7 @@ press key v = case M.lookup key (current v) >>= shown of
 
 -- | The layout as it should be saved, so it opens again where it was left.
 remembered :: View -> Layout
-remembered v = (layout v) { firstPage = page v, brightnessLevel = level v }
+remembered v = (layout v) { firstPage = ownPage v, brightnessLevel = level v }
 
 blank :: Layout
 blank = Layout

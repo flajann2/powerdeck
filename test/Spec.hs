@@ -459,6 +459,12 @@ main = do
         swayEvent "{\"change\":\"title\",\"container\":{\"app_id\":\"foot\"}}" `shouldBe` Nothing
         x11Class "WM_CLASS(STRING) = \"xterm\", \"XTerm\"\n" `shouldBe` Just "XTerm"
         x11Class "WM_CLASS:  not found.\n" `shouldBe` Nothing
+      it "can be chosen for any window there is, on any workspace" $ do
+        hyprlandClients "[{\"class\":\"kitty\",\"workspace\":{\"id\":1}},{\"class\":\"\"},{\"title\":\"x\"},{\"class\":\"brave-browser\",\"workspace\":{\"id\":7}}]"
+          `shouldBe` ["kitty", "", "brave-browser"]
+        hyprlandClients "unknown request" `shouldBe` []
+        fmap swayApps (decodeStrict "{\"nodes\":[{\"nodes\":[{\"app_id\":\"foot\",\"nodes\":[]}]},{\"floating_nodes\":[{\"app_id\":null,\"window_properties\":{\"class\":\"XTerm\"}}]}]}")
+          `shouldBe` Just ["foot", "XTerm"]
       it "listen to Hyprland's sockets" $ do
         folder <- (</> "powerdeck-hypr") <$> getTemporaryDirectory
         createDirectoryIfMissing True folder

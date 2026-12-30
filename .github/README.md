@@ -169,7 +169,7 @@ While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If
 
 Name a page after an application, or choose the application under the page's name. Choosing also names the page after it. You can then call the page anything you like: what you chose counts, not the name.
 
-When it gets the focus, its page comes forward, on the deck and in the window. An application is there to choose once you have used it while PowerDeck was running. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
+When it gets the focus, its page comes forward, on the deck and in the window. Every application with a window open is there to choose, whichever workspace or virtual desktop it is on. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
 
 A website installed as an app, from Brave or Chrome, is an application of its own, with a name such as `brave-claude.ai__-Default`. The browser's page does not come forward for it, though if you had turned to that page yourself, it stays. You can give the site a page of its own.
 

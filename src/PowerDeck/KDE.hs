@@ -10,6 +10,7 @@ module PowerDeck.KDE
   , Trouble (..)
   , kdeWatchable
   , watchKDE
+  , openInKDE
   ) where
 
 import Control.Concurrent (threadWaitRead)
@@ -37,6 +38,7 @@ foreign import ccall safe "pd_watcher_new" c_watcher :: IO (Ptr C_Watcher)
 foreign import ccall safe "pd_watcher_free" c_watcherFree :: Ptr C_Watcher -> IO ()
 foreign import ccall unsafe "pd_watcher_fd" c_fd :: Ptr C_Watcher -> IO CInt
 foreign import ccall safe "pd_watcher_read" c_read :: Ptr C_Watcher -> IO CInt
+foreign import ccall unsafe "pd_watcher_nth" c_nth :: Ptr C_Watcher -> CInt -> IO CString
 foreign import ccall unsafe "pd_watcher_app" c_app :: Ptr C_Watcher -> IO CString
 
 -- | Nothing if this is not KDE, or it does not let us. Whatever is still held at
@@ -63,6 +65,13 @@ keyNamed n = withCString n c_named
 
 kdeWatchable :: IO Bool
 kdeWatchable = bracket c_watcher c_watcherFree (pure . (/= nullPtr))
+
+-- | The applications that have windows, on any virtual desktop.
+openInKDE :: IO [Text]
+openInKDE = bracket c_watcher c_watcherFree $ \p -> if p == nullPtr then pure [] else
+  let go n = c_nth p n >>= \app -> if app == nullPtr then pure [] else
+        (:) . decodeUtf8With lenientDecode <$> B.packCString app <*> go (n + 1)
+  in go 0
 
 -- | Tells of the application with the focus, now and after anything changes, or
 -- an empty name if there is none.

@@ -89,7 +89,7 @@ static const struct wl_message manager_events[] = {
 };
 static const struct wl_interface manager_interface = {
     "org_kde_plasma_window_management", 13, 3, manager_requests, 6, manager_events};
-enum { GET_WINDOW = 1, GET_WINDOW_BY_UUID = 2, DESTROY = 7, ACTIVE = 1 };
+enum { GET_WINDOW = 1, GET_WINDOW_BY_UUID = 2, DESTROY = 7, ACTIVE = 1, SKIP_TASKBAR = 1 << 12 };
 
 /* Typing ------------------------------------------------------------------- */
 
@@ -265,7 +265,7 @@ typedef struct Window {
   struct Watcher *watcher;
   struct wl_proxy *proxy;
   char *app;
-  int active;
+  int active, hidden;
 } Window;
 
 typedef struct Watcher {
@@ -299,7 +299,7 @@ static int window_event(const void *unused, void *proxy, uint32_t opcode,
   (void)unused, (void)m;
   switch (opcode) {
     case 1: app_id(w, args[0].s); break;
-    case 2: w->active = (args[0].u & ACTIVE) != 0; break;
+    case 2: w->active = (args[0].u & ACTIVE) != 0, w->hidden = (args[0].u & SKIP_TASKBAR) != 0; break;
     case 5: unmapped(w); break;
   }
   return 0;
@@ -381,6 +381,14 @@ int pd_watcher_read(Watcher *w) {
   /* Asking after a new window has to go out now, not with the next one. */
   if (wl_display_flush(w->display) < 0 && errno != EAGAIN) return -1;
   return done;
+}
+
+/* The applications of all windows, by number, until NULL. Those that are not in
+   the taskbar are left out: they are parts of the desktop. */
+const char *pd_watcher_nth(Watcher *w, int n) {
+  for (Window *x = w->windows; x; x = x->next)
+    if (x->app && x->app[0] && !x->hidden && n-- == 0) return x->app;
+  return NULL;
 }
 
 /* The application with the focus, or NULL. Good until the next read. */

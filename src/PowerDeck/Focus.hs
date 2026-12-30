@@ -8,9 +8,12 @@ module PowerDeck.Focus
   ( Desktop (..)
   , findDesktop
   , watchFocus
+  , openApplications
     -- * What they say
   , hyprlandEvent
+  , hyprlandClients
   , swayEvent
+  , swayApps
   , x11Class
   ) where
 
@@ -26,6 +29,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as B
 import Data.Foldable (asum)
 import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding (decodeUtf8With)
@@ -94,8 +98,7 @@ watchFocus desktop tell = do
     watch heard = case desktop of
       Hyprland folder -> bracket (connected (folder </> ".socket2.sock") >>= (`socketToHandle` ReadMode)) hClose $ \h -> do
         -- Asked after listening has begun, so that no change is missed.
-        now <- bracket (connected (folder </> ".socket.sock") >>= (`socketToHandle` ReadWriteMode)) hClose $ \c ->
-          B.hPut c "j/activewindow" >> hFlush c >> B.hGetContents c
+        now <- askHyprland folder "j/activewindow"
         mapM_ heard (decodeStrict now >>= parseMaybe (withObject "window" (.: "class")))
         eachLine h (mapM_ heard . hyprlandEvent)
       Sway -> do
@@ -111,17 +114,38 @@ watchFocus desktop tell = do
           said <- try (answer "xprop" ["-id", B.unpack (B.filter (/= ',') w), "WM_CLASS"])
           mapM_ heard (either (\e -> const Nothing (e :: IOException)) x11Class said)
 
-    answer program args = withProgram program args B.hGetContents
     following program args act = withProgram program args (`eachLine` act)
-    withProgram program args act = do
-      sandboxed <- doesFileExist "/.flatpak-info"
-      case forHost sandboxed (program : args) of
-        p : as -> bracket (openFile "/dev/null" ReadWriteMode) hClose $ \nothing ->
-          withCreateProcess (proc p as) { std_in = UseHandle nothing, std_out = CreatePipe, std_err = NoStream } $
-            \_ out _ _ -> maybe (ioError (userError "no output")) act out
-        [] -> ioError (userError "nothing to run")
-
     eachLine h act = hIsEOF h >>= \done -> unless done (B.hGetLine h >>= act >> eachLine h act)
+
+-- | The applications that have windows now, on any workspace or virtual desktop,
+-- shown or not.
+openApplications :: Desktop -> IO [Text]
+openApplications desktop = fmap (either (\e -> const [] (e :: IOException)) (S.toList . S.delete "" . S.fromList)) . try $
+  case desktop of
+    Hyprland folder -> hyprlandClients <$> askHyprland folder "j/clients"
+    Sway -> maybe [] swayApps . decodeStrict <$> answer "swaymsg" ["-t", "get_tree", "-r"]
+    KDE -> openInKDE
+    X11 -> do
+      list <- answer "xprop" ["-root", "_NET_CLIENT_LIST"]
+      fmap concat . forM [w | w <- B.words (B.filter (/= ',') list), "0x" `B.isPrefixOf` w] $ \w ->
+        foldMap (: []) . x11Class <$> answer "xprop" ["-id", B.unpack w, "WM_CLASS"]
+
+-- | Hyprland waits until this is closed, so it is not kept open.
+askHyprland :: FilePath -> ByteString -> IO ByteString
+askHyprland folder what = bracket (connected (folder </> ".socket.sock") >>= (`socketToHandle` ReadWriteMode)) hClose $ \c ->
+  B.hPut c what >> hFlush c >> B.hGetContents c
+
+answer :: FilePath -> [String] -> IO ByteString
+answer program args = withProgram program args B.hGetContents
+
+withProgram :: FilePath -> [String] -> (Handle -> IO a) -> IO a
+withProgram program args act = do
+  sandboxed <- doesFileExist "/.flatpak-info"
+  case forHost sandboxed (program : args) of
+    p : as -> bracket (openFile "/dev/null" ReadWriteMode) hClose $ \nothing ->
+      withCreateProcess (proc p as) { std_in = UseHandle nothing, std_out = CreatePipe, std_err = NoStream } $
+        \_ out _ _ -> maybe (ioError (userError "no output")) act out
+    [] -> ioError (userError "nothing to run")
 
 connected :: FilePath -> IO Socket
 connected path = bracketOnError (socket AF_UNIX Stream defaultProtocol) close $ \s ->
@@ -133,6 +157,10 @@ text = decodeUtf8With lenientDecode
 -- | @activewindow>>class,title@. Both are empty when nothing has the focus.
 hyprlandEvent :: ByteString -> Maybe Text
 hyprlandEvent line = text . B.takeWhile (/= ',') <$> B.stripPrefix "activewindow>>" line
+
+-- | The answer to @j/clients@: every window there is.
+hyprlandClients :: ByteString -> [Text]
+hyprlandClients said = [app | Just windows <- [decodeStrict said], Just app <- map (parseMaybe (withObject "window" (.: "class"))) (windows :: [Value])]
 
 swayEvent :: ByteString -> Maybe Text
 swayEvent line = decodeStrict line >>= parseMaybe (withObject "event" $ \o -> do
@@ -152,10 +180,17 @@ swayApp :: Value -> Maybe Text
 swayApp v = parseMaybe (withObject "window" (.: "app_id")) v
   <|> parseMaybe (withObject "window" $ \o -> o .: "window_properties" >>= (.: "class")) v
 
+-- | Every application in the tree.
+swayApps :: Value -> [Text]
+swayApps v = maybe id (:) (swayApp v) (concatMap swayApps (inside v))
+
 -- | Looks through the tree of everything on screen.
 swayFocused :: Value -> Maybe Text
 swayFocused v = (guard (parseMaybe (withObject "window" (.: "focused")) v == Just True) >> swayApp v)
-  <|> asum (map swayFocused (under "nodes" <> under "floating_nodes"))
+  <|> asum (map swayFocused (inside v))
+
+inside :: Value -> [Value]
+inside v = under "nodes" <> under "floating_nodes"
   where under k = fromMaybe [] (parseMaybe (withObject "window" (.: k)) v)
 
 -- | @WM_CLASS(STRING) = "instance", "Class"@

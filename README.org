@@ -201,8 +201,9 @@
    Choosing also names the page after it. You can then call the page anything you like:
    what you chose counts, not the name.
 
-   When it gets the focus, its page comes forward, on the deck and in the window. An
-   application is there to choose once you have used it while PowerDeck was running.
+   When it gets the focus, its page comes forward, on the deck and in the window. Every
+   application with a window open is there to choose, whichever workspace or virtual
+   desktop it is on.
    When it loses the focus, the page from before comes back, unless you have turned the
    page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you
    can change it.

@@ -10,7 +10,7 @@
 module Main (main) where
 
 import Codec.Picture (Image, PixelRGB8 (..))
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, newMVar, putMVar, threadDelay, tryTakeMVar)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Exception
@@ -107,7 +107,7 @@ data Works = Works
   , news    :: TVar (Maybe Text)
   , leaving :: TVar Bool
   , desktop :: Maybe Desktop         -- ^ One that says what has the focus
-  , used    :: TVar (S.Set Text)     -- ^ Applications that have had the focus
+  , used    :: TVar (S.Set Text)     -- ^ Applications to choose from: those seen so far
   , tell    :: Notice -> IO ()
   , keep    :: IO ()          -- ^ Saves changes, for as long as it runs
   , finish  :: IO ()          -- ^ Saves what was changed in the last moment
@@ -120,6 +120,13 @@ attention w = forM_ (desktop w) $ \d -> watchFocus d $ \app ->
   unless (app `elem` ourselves) $ atomically $ do
     unless (T.null app) $ modifyTVar' (used w) (S.insert app)
     follow (station w) app
+
+-- | Takes in the applications that have windows anywhere, for choosing from.
+survey :: Works -> IO ()
+survey w = forM_ (desktop w) $ \d -> do
+  apps <- openApplications d
+  atomically $ modifyTVar' (used w) (\before ->
+    let now = S.union before (S.fromList (filter (`notElem` ourselves) apps)) in if now == before then before else now)
 
 -- | What desktops call this window.
 ourselves :: [Text]
@@ -236,12 +243,13 @@ style = unlines
 
 -- | Makes the window. The result shows it again once it has been closed.
 build :: Works -> Object -> IO (IO ())
-build Works { station, news, leaving, tell, desktop, used } app = do
+build works@Works { station, news, leaving, tell, desktop, used } app = do
   css style
   window <- applicationWindow app
   windowTitle window "PowerDeck"
   windowSize window 1120 700
 
+  surveyor <- newMVar ()
   picked   <- newIORef Nothing         -- the deck chosen by hand, if any
   selected <- newIORef (Key 0)
   filling  <- newIORef False
@@ -366,7 +374,7 @@ build Works { station, news, leaving, tell, desktop, used } app = do
   on pageName "changed" $ getText pageName >>= \t ->
     edit "page name" (\s -> renamePage (page (viewNow s)) t)
   belongs <- dropDown []
-  tooltip belongs "When this application gets the focus, this page comes forward. Use an application once and it appears here."
+  tooltip belongs "When this application gets the focus, this page comes forward. It offers every application with a window open."
   on1 belongs "notify::selected" $ \_ -> unlessFilling $ do
     s <- scene
     n <- getChoice belongs
@@ -773,10 +781,20 @@ build Works { station, news, leaving, tell, desktop, used } app = do
           unless (S.null files) $ forgetReels (maybe True (`S.notMember` files) . icon)
         pure up
 
+      -- Elsewhere, since a desktop may take its time to answer.
+      surveying = do
+        up <- isVisible window
+        when up $ do
+          idle' <- tryTakeMVar surveyor
+          forM_ idle' $ \_ -> forkIO (survey works `finally` putMVar surveyor ())
+        pure up
+
       appear = do
         up <- isVisible window
         present window
-        unless up $ every 33 tick >> every 2000 renewing
+        unless up $ do
+          every 33 tick >> every 2000 renewing
+          surveying >> every 3000 surveying
 
   -- Closed, the window costs nothing: no timer, and no pictures kept.
   hidesOnClose window $ do

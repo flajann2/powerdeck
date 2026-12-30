@@ -26,8 +26,8 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Pages**, as many as you like, each with a name, and keys that lead to them.
 - **States**: a key can have several, each with its own look and actions, such as a microphone switch that turns red. "Switch to" says which comes next.
 - **Commands**: a key runs any program, and leaves it running on its own. For shell things such as pipes, use `sh -c '…'` or `fish -c "…"`.
-- **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus.
-- **A page for each application**, which comes forward when that application gets the focus. See "Keystrokes, and pages for applications" below.
+- **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus. The characters are right on any keyboard layout.
+- **A page for each application**: it comes forward when that application gets the focus, and makes way again when it loses it. See "Keystrokes, and pages for applications" below.
 - **Brightness** from a key or the window, and dimming when you are away.
 
 ### In the window
@@ -36,8 +36,9 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Copy and paste keys**, to any page or deck, with their picture, label, actions and every state: Ctrl+C and Ctrl+V, or the buttons beside the deck. Pasting replaces what was there, and Undo brings it back.
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - **Record** keystrokes by pressing them.
+- Choose the application a page belongs to from those you have open, on every workspace.
 - Undo, for everything.
-- "Try It" does what a key does, without a deck.
+- "Try It" does what a key does, without a deck. All but keystrokes and text: those would go to PowerDeck itself, which has the focus then.
 
 ### Behind it
 
@@ -45,7 +46,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Starts when you log in**, if you switch that on in the Deck menu.
 - **Unplug and replug** the deck whenever you like.
 - **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
-- **Quick to start**: pictures already scaled are kept in `~/.cache/powerdeck`, up to 500 MB of them. You can delete it at any time.
+- **Quick to start**: animated keys are there almost at once. Only the first time does each have to be scaled. The results are kept in `~/.cache/powerdeck`, about 500 MB at most, and you can delete that at any time.
 - **Notices changed pictures**: save over an icon, and its keys show the new one within a few seconds.
 - **Settings you can read**: one JSON file, saved as you go.
 - **Plugins**: other programs, in any language, can follow the keys and change what is on show. In the AUR packages, or when you build it yourself: see Plugins below.
@@ -86,7 +87,14 @@ systemctl --user enable --now powerdeck.service
 
 The second line starts it now, and in the background each time you log in. "Start when I log in", in the Deck menu, does that too, and turns either off. If your session does not tell systemd when it starts, have your compositor start it instead. In Hyprland: `exec-once = systemctl --user start powerdeck`
 
-Both packages bring hidapi with them, and the udev rule that lets you open the deck without root, so there is nothing else to set up. If the deck was plugged in before you installed, unplug it and plug it back in once.
+Both packages bring hidapi with them, and the udev rule that lets you open the deck without root. If the deck was plugged in before you installed, unplug it and plug it back in once.
+
+For keys that send keystrokes, Hyprland and Sway need one thing more, and so does X11. KDE on Wayland needs nothing.
+
+```
+aura -S wtype                 # Hyprland, Sway
+aura -S xdotool xorg-xprop    # X11
+```
 
 Only one program can use a deck at a time, so quit streamdeck-ui first, and stop it from starting by itself.
 
@@ -103,7 +111,7 @@ Then start PowerDeck from your launcher. Everything it needs comes with it, the 
 
 ### From source
 
-It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC.
+It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and librsvg. On Arch, `make deps` gets all but GHC, and `wtype` for keystrokes.
 
 ```
 git clone https://github.com/flajann2/powerdeck
@@ -153,13 +161,14 @@ If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks
 
 Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
 
-| Written         | Means                                           |
-|-----------------|-------------------------------------------------|
-| `ctrl+shift+t`  | held together                                   |
-| `ctrl+k,ctrl+c` | one after the other                             |
-| `a,delay 2,b`   | with two seconds between; `delay` alone is half |
-| `plus`, `comma` | those two keys                                  |
-| `super`         | a modifier pressed by itself                    |
+| Written           | Means                                                    |
+|-------------------|----------------------------------------------------------|
+| `ctrl+shift+t`    | held together                                            |
+| `ctrl+k,ctrl+c`   | one after the other                                      |
+| `a,delay 2,b`     | with two seconds between; `delay` alone is half a second |
+| `plus`, `comma`   | those two keys                                           |
+| `enter`, `pageup` | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
+| `super`           | a modifier pressed by itself                             |
 
 "Type text" is for whole phrases. It is typed as it is, line breaks included. It is also saved as it is, readable, so it is no place for a password.
 
@@ -169,7 +178,9 @@ While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If
 
 Name a page after an application, or choose the application under the page's name. Choosing also names the page after it. You can then call the page anything you like: what you chose counts, not the name.
 
-When it gets the focus, its page comes forward, on the deck and in the window. Every application with a window open is there to choose, whichever workspace or virtual desktop it is on. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
+Every application with a window open is there to choose, whichever workspace or virtual desktop it is on. Each can have one page.
+
+When it gets the focus, its page comes forward, on the deck and in the window. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
 
 A website installed as an app, from Brave or Chrome, is an application of its own, with a name such as `brave-claude.ai__-Default`. The browser's page does not come forward for it, though if you had turned to that page yourself, it stays. You can give the site a page of its own.
 
@@ -182,7 +193,7 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 | KDE, on Wayland | KDE itself      | KDE itself |
 | X11             | `xdotool`       | `xprop`    |
 
-So on Hyprland, install one more thing: `aura -S wtype`. On X11, that is `aura -S xdotool xorg-xprop`. None of it needs a udev rule or special rights.
+`wtype`, `xdotool` and `xprop` have to be installed. The `.deb` and `.rpm` normally bring them along. None of it needs a udev rule or special rights.
 
 - Keys are sent by what they give, not by where they are, so it does not matter which keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there it is always the first layout, and what that lacks cannot be typed.
 - KDE may let only an installed PowerDeck do this, because it goes by the launcher entry. The window does it there, `powerdeck run` may not.
@@ -265,10 +276,10 @@ each deck as plain data. A new deck is usually one record.
 pure functions from intent to USB reports, and from reports to events.
 
 `Image`  
-decodes, scales and encodes. A still is a one-frame animation. WebP uses libwebp directly, SVG and labels librsvg and Pango, everything else JuicyPixels.
+decodes, scales and encodes. A still is a one-frame animation. WebP uses libwebp directly, SVG and labels librsvg and Pango, everything else JuicyPixels. Scaling is done in C, in `cbits/fit.c`.
 
 `Image.Cache`  
-keeps scaled pictures on disk.
+keeps scaled pictures on disk, until their files change.
 
 `Gallery`  
 draws buttons in the background and keeps them. Pictures are read once, and only lettered again when a label changes.
@@ -344,7 +355,7 @@ The following button macros and configuration entails:
 
 ### <span class="todo TODO">TODO</span> Features \[0/8\]
 
-- [ ] Global and per-application macrosets
+- [ ] Global and per-application macrosets (Pages can belong to an application now.)
 - [ ] Per login session handling, entailing a daemon and session clients
 - [ ] Root-level command capability for properly-enabled login sessions (Gefahr!!!)
 - [ ] Glomming – Ability to selectively gang streamdecks together, creating an even bigger virtual streamdeck. Or use them inpedently. One usecase for a virtual glomming is to use a bigger streamdeck for the functionality, and the smaller one for navigation. But that will be in the hands of the user. How we present this visually is an open question. I say we limit the glomming to just 2 or 3 streamdecks. But maybe a power user may want to glom 5 or more? So why limit?

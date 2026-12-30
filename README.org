@@ -38,9 +38,11 @@
    + *Commands*: a key runs any program, and leaves it running on its own. For shell
      things such as pipes, use =sh -c '…'= or =fish -c "…"=.
    + *Keystrokes and text*: a key presses keys, one or a whole series, or types text,
-     in whichever application has the focus.
-   + *A page for each application*, which comes forward when that application gets the
-     focus. See "Keystrokes, and pages for applications" below.
+     in whichever application has the focus. The characters are right on any keyboard
+     layout.
+   + *A page for each application*: it comes forward when that application gets the
+     focus, and makes way again when it loses it. See "Keystrokes, and pages for
+     applications" below.
    + *Brightness* from a key or the window, and dimming when you are away.
 *** In the window
    + Shows the deck as it is, animations included. Turn a page on either and the
@@ -50,8 +52,11 @@
      replaces what was there, and Undo brings it back.
    + Drag a key onto another to swap them. Drop a picture file on a key.
    + *Record* keystrokes by pressing them.
+   + Choose the application a page belongs to from those you have open, on every
+     workspace.
    + Undo, for everything.
-   + "Try It" does what a key does, without a deck.
+   + "Try It" does what a key does, without a deck. All but keystrokes and text: those
+     would go to PowerDeck itself, which has the focus then.
 *** Behind it
    + *Runs in the background*: close the window and the deck carries on. An icon in
      the status bar brings it back, lit while a deck is connected. It works in any
@@ -60,8 +65,9 @@
    + *Unplug and replug* the deck whenever you like.
    + *Takes over from streamdeck-ui*: your pages come across, and changes are kept in
      step both ways, so you can go back. See below.
-   + *Quick to start*: pictures already scaled are kept in =~/.cache/powerdeck=, up to
-     500 MB of them. You can delete it at any time.
+   + *Quick to start*: animated keys are there almost at once. Only the first time does
+     each have to be scaled. The results are kept in =~/.cache/powerdeck=, about 500 MB
+     at most, and you can delete that at any time.
    + *Notices changed pictures*: save over an icon, and its keys show the new one within
      a few seconds.
    + *Settings you can read*: one JSON file, saved as you go.
@@ -104,8 +110,16 @@
    instead. In Hyprland: =exec-once = systemctl --user start powerdeck=
 
    Both packages bring hidapi with them, and the udev rule that lets you open the
-   deck without root, so there is nothing else to set up. If the deck was plugged
-   in before you installed, unplug it and plug it back in once.
+   deck without root. If the deck was plugged in before you installed, unplug it and
+   plug it back in once.
+
+   For keys that send keystrokes, Hyprland and Sway need one thing more, and so does X11.
+   KDE on Wayland needs nothing.
+
+   #+begin_src fish
+   aura -S wtype                 # Hyprland, Sway
+   aura -S xdotool xorg-xprop    # X11
+   #+end_src
 
    Only one program can use a deck at a time, so quit streamdeck-ui first, and stop
    it from starting by itself.
@@ -126,7 +140,7 @@
 
 *** From source
    It needs GHC 9.2 or later, cabal, GTK 4.12 or later, hidapi, libwebp, Pango and
-   librsvg. On Arch, =make deps= gets all but GHC.
+   librsvg. On Arch, =make deps= gets all but GHC, and =wtype= for keystrokes.
 
    #+begin_src fish
    git clone https://github.com/flajann2/powerdeck
@@ -182,13 +196,14 @@
 *** Keystrokes
    Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
 
-   | Written          | Means                                         |
-   |------------------+-----------------------------------------------|
-   | =ctrl+shift+t=   | held together                                 |
-   | =ctrl+k,ctrl+c=  | one after the other                           |
-   | =a,delay 2,b=    | with two seconds between; =delay= alone is half |
-   | =plus=, =comma=  | those two keys                                |
-   | =super=          | a modifier pressed by itself                  |
+   | Written           | Means                                                  |
+   |-------------------+--------------------------------------------------------|
+   | =ctrl+shift+t=    | held together                                          |
+   | =ctrl+k,ctrl+c=   | one after the other                                    |
+   | =a,delay 2,b=     | with two seconds between; =delay= alone is half a second |
+   | =plus=, =comma=   | those two keys                                         |
+   | =enter=, =pageup= | keys by name, as are =esc=, =f5=, =left= and =volumeup=      |
+   | =super=           | a modifier pressed by itself                           |
 
    "Type text" is for whole phrases. It is typed as it is, line breaks included. It
    is also saved as it is, readable, so it is no place for a password.
@@ -201,12 +216,13 @@
    Choosing also names the page after it. You can then call the page anything you like:
    what you chose counts, not the name.
 
-   When it gets the focus, its page comes forward, on the deck and in the window. Every
-   application with a window open is there to choose, whichever workspace or virtual
-   desktop it is on.
-   When it loses the focus, the page from before comes back, unless you have turned the
-   page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you
-   can change it.
+   Every application with a window open is there to choose, whichever workspace or virtual
+   desktop it is on. Each can have one page.
+
+   When it gets the focus, its page comes forward, on the deck and in the window. When it
+   loses the focus, the page from before comes back, unless you have turned the page
+   meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can
+   change it.
 
    A website installed as an app, from Brave or Chrome, is an application of its own, with
    a name such as =brave-claude.ai__-Default=. The browser's page does not come forward
@@ -221,8 +237,8 @@
    | KDE, on Wayland | KDE itself      | KDE itself   |
    | X11             | =xdotool=       | =xprop=      |
 
-   So on Hyprland, install one more thing: =aura -S wtype=. On X11, that is
-   =aura -S xdotool xorg-xprop=. None of it needs a udev rule or special rights.
+   =wtype=, =xdotool= and =xprop= have to be installed. The =.deb= and =.rpm= normally bring
+   them along. None of it needs a udev rule or special rights.
 
    + Keys are sent by what they give, not by where they are, so it does not matter which
      keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there
@@ -324,7 +340,8 @@
    - =Image= :: decodes, scales and encodes. A still is a one-frame animation.
      WebP uses libwebp directly, SVG and labels librsvg and Pango, everything
      else JuicyPixels.
-   - =Image.Cache= :: keeps scaled pictures on disk.
+     Scaling is done in C, in =cbits/fit.c=.
+   - =Image.Cache= :: keeps scaled pictures on disk, until their files change.
    - =Gallery= :: draws buttons in the background and keeps them. Pictures are read
      once, and only lettered again when a label changes.
    - =Layout= :: pages, buttons and their faces. A key press is a pure step to
@@ -375,7 +392,8 @@
      simply be using the raw text as an injection to a %seuence in the command!
 
 *** TODO Features [0/8] 
-     + [ ] Global and per-application macrosets
+     + [-] Global and per-application macrosets (Pages can
+       belong to an application now.)
      + [ ] Per login session handling, entailing a
        daemon and session clients
      + [ ] Root-level command capability for

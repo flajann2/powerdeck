@@ -224,14 +224,15 @@ void ui_keep_shortcuts(GtkWindow *window, int keep) {
 void ui_pick_settings(GtkWindow *window, const char *name, GAsyncReadyCallback done) {
   GtkFileDialog *dialog = gtk_file_dialog_new();
   GtkFileFilter *kind = gtk_file_filter_new();
-  if (g_str_has_suffix(name, ".zip")) {
-    gtk_file_filter_set_name(kind, "Pages with pictures (.zip)");
-    gtk_file_filter_add_suffix(kind, "zip");
+  if (g_str_has_suffix(name, ".powerdeck")) {
+    gtk_file_filter_set_name(kind, "Pages with pictures (.powerdeck)");
+    gtk_file_filter_add_suffix(kind, "powerdeck");
   } else if (name[0]) {
     gtk_file_filter_set_name(kind, "Pages (.json)");
     gtk_file_filter_add_suffix(kind, "json");
   } else {
-    gtk_file_filter_set_name(kind, "Pages (.zip, .json)");
+    gtk_file_filter_set_name(kind, "Pages (.powerdeck, .json)");
+    gtk_file_filter_add_suffix(kind, "powerdeck");
     gtk_file_filter_add_suffix(kind, "zip");
     gtk_file_filter_add_suffix(kind, "json");
   }

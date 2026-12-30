@@ -207,7 +207,7 @@ All in the Deck menu, for another computer or for other people:
 
 | Button               | Makes                                                          |
 |----------------------|----------------------------------------------------------------|
-| Export with Pictures | a zip file with every page of every deck, and all their icons  |
+| Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons   |
 | Export               | a `.json` file with the pages alone, and where their icons are |
 | Import               | takes either, and files exported by streamdeck-ui              |
 
@@ -218,8 +218,7 @@ Before you give yours to anyone, look them over too: your commands and texts are
 - Each deck gets the pages made for it. If there are only one deck's, and you do not have that deck, they go to the one on show.
 - They replace the pages that deck had. Undo brings those back, and they are also put aside in `settings.before-import.json`, next to PowerDeck's settings.
 - Icons go in a folder of their own in `~/.local/share/powerdeck/icons`. Nothing there is ever replaced.
-- The zip file is an ordinary one, with `pages.json` and a folder `icons`.
-- Fonts are not in it. If one is missing, the default is used.
+- Fonts are not in the file. If one is missing, the default is used.
 
 ## Coming from streamdeck-ui
 

@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Pages to take elsewhere, with their pictures: a zip file with @pages.json@,
--- which is written like PowerDeck's settings, and a folder of icons.
+-- | Pages to take elsewhere, with their pictures: a @.powerdeck@ file. Inside it is a
+-- zip file with @pages.json@, written like PowerDeck's settings, and a folder of icons.
 --
 -- Pages can run any command, so nothing here is put in place before someone has
 -- had a chance to look: see 'doings'.

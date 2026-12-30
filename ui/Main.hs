@@ -629,8 +629,8 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
       Left e -> complain news ("Could not export your pages: " <> T.pack (show (e :: IOException)))
       Right () -> complain news ("Your pages are saved in " <> T.pack file <> "."))
   bundleButton <- textButton "Export with Pictures…"
-  tooltip bundleButton "Save all pages of every deck with their pictures in one zip file, for another computer or someone else"
-  on bundleButton "clicked" $ hidePopover pop >> pickSettings window (Just "powerdeck-pages.zip") (\file -> do
+  tooltip bundleButton "Save all pages of every deck with their pictures in one .powerdeck file, for another computer or someone else"
+  on bundleButton "clicked" $ hidePopover pop >> pickSettings window (Just "my-pages.powerdeck") (\file -> do
     now <- atomically (settingsNow station)
     -- There may be a lot of pictures, so not while the window waits.
     void $ forkIO $ try (bundled now >>= \(zip', lost) -> lost <$ replaceFile file (toStrict zip')) >>= \case

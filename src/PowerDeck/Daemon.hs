@@ -65,6 +65,7 @@ data Stroke = Down | Up
 -- release, even if the deck goes while a key is held.
 serveWith :: (Stroke -> (Int, T.Text) -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
 serveWith passOn tell shared deck = do
+  getReady
   held <- newTVarIO M.empty
   let release key = readTVar held >>= \h -> forM_ (M.lookup key h) $ \from -> do
         writeTVar held (M.delete key h)

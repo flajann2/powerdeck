@@ -48,6 +48,12 @@ flag plugins
   default:     False
   manual:      True
 
+flag latency
+  description: Also test how soon a key press on the deck arrives in the application
+               with the focus. Turn it off if the machine is too busy for that.
+  default:     True
+  manual:      True
+
 common shared
   default-language:   GHC2021
   default-extensions: LambdaCase, DerivingStrategies
@@ -140,6 +146,19 @@ test-suite spec
   main-is:        Spec.hs
   ghc-options:    -threaded
   build-depends:  powerdeck, hspec, network, time >=1.9 && <1.16
+
+-- Typing, on a small stand-in for a desktop.
+test-suite typing
+  import:            shared
+  type:              exitcode-stdio-1.0
+  hs-source-dirs:    test
+  main-is:           Typing.hs
+  c-sources:         test/desktop.c
+  pkgconfig-depends: wayland-server, xkbcommon
+  ghc-options:       -threaded
+  build-depends:     powerdeck, hspec
+  if flag(latency)
+    cpp-options:     -DLATENCY
 
 test-suite plugins
   import:         shared

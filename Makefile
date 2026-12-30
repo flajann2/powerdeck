@@ -4,7 +4,7 @@
 # Run `make help` for the full list. Common ones:
 #   make                  # Build powerdeck and powerdeck-ui
 #   make run              # Build and open the window
-#   make test             # Run the test suite
+#   make test             # Run the test suite (LATENCY=0: without timing key presses)
 #   make doctor           # Check that the deck answers
 #   make install          # Install for this user, and start it with the session
 #   make readme           # Export README.org -> .github/README.md
@@ -116,8 +116,8 @@ pages: ## List every page (ARGS="--pictures DIR" draws them too)
 doctor: ## Check that the deck answers (quit PowerDeck first)
 	cabal run exe:$(CLI_NAME) -- doctor
 
-test: ## Run the test suite
-	cabal test $(PROJECT) --test-show-details=direct
+test: ## Run the test suite; LATENCY=0 leaves out how fast key presses arrive
+	cabal test $(PROJECT) $(if $(filter 0,$(LATENCY)),--flags=-latency) --test-show-details=direct
 
 check: ## cabal check (package metadata)
 	cabal check

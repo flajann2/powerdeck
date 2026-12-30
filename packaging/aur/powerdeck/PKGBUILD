@@ -12,7 +12,7 @@ license=('MIT')
 depends=('cairo' 'fontconfig' 'glib2' 'glibc' 'gmp' 'gtk4' 'hicolor-icon-theme'
          'hidapi' 'librsvg' 'libwebp' 'libxkbcommon' 'pango' 'wayland'
          'zeromq' 'zlib')
-optdepends=('wtype: keystrokes in Hyprland and Sway'
+optdepends=('wtype: characters not on your keyboard layout, in Hyprland and Sway'
             'xdotool: keystrokes in X11'
             'xorg-xprop: pages for applications in X11')
 makedepends=('ghc' 'ghc-static' 'cabal-install')

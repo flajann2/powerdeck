@@ -1,5 +1,5 @@
-/* Typing, and knowing which application has the focus, in KDE's Wayland
-   session. KWin has protocols of its own for both. Only the messages in use
+/* Typing in a Wayland session, and knowing which application has the focus in
+   KDE's. KWin has protocols of its own for both. Only the messages in use
    here are given names, but all up to them have to be listed, in their order. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -33,6 +34,17 @@ static const struct wl_message fake_requests[] = {
 enum { AUTHENTICATE = 0, KEYBOARD_KEY = 10, KEYBOARD_KEYSYM = 12 };
 static const struct wl_interface fake_interface = {
     "org_kde_kwin_fake_input", 6, 13, fake_requests, 0, NULL};
+
+/* zwp_virtual_keyboard_v1 and its manager, of Hyprland, Sway and others */
+static const struct wl_message board_requests[] = {
+    {"keymap", "uhu", none}, {"key", "uuu", none}, {"modifiers", "uuuu", none}, {"destroy", "", none}};
+static const struct wl_interface board_interface = {
+    "zwp_virtual_keyboard_v1", 1, 4, board_requests, 0, NULL};
+static const struct wl_interface *board_types[] = {&wl_seat_interface, &board_interface};
+static const struct wl_message boards_requests[] = {{"create_virtual_keyboard", "on", board_types}};
+static const struct wl_interface boards_interface = {
+    "zwp_virtual_keyboard_manager_v1", 1, 1, boards_requests, 0, NULL};
+enum { CREATE_BOARD = 0, BOARD_KEYMAP = 0, BOARD_KEY = 1, BOARD_MODIFIERS = 2 };
 
 /* org_kde_plasma_window. We ask for version 13, but KWin 5.27 sends some events
    of later ones all the same, so those are listed too. */
@@ -95,29 +107,28 @@ enum { GET_WINDOW = 1, GET_WINDOW_BY_UUID = 2, DESTROY = 7, ACTIVE = 1, SKIP_TAS
 
 typedef struct {
   struct wl_display *display;
-  struct wl_proxy *fake;
+  struct wl_proxy *fake;          /* KWin's, or */
+  struct wl_proxy *boards, *board; /* everyone else's */
   uint32_t version;
   struct wl_seat *seat;
   struct wl_keyboard *keyboard;
   struct xkb_context *context;
+  char *given, *taken;      /* the last keymap we were told, and the one in use */
   struct xkb_keymap *keymap;
+  struct xkb_state *state;  /* of our own keyboard */
+  unsigned char held[256];  /* by us, by code */
 } Typist;
 
 static void got_keymap(void *data, struct wl_keyboard *k, uint32_t format,
                        int fd, uint32_t size) {
   Typist *t = data;
   (void)k;
-  if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && t->context) {
+  if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
     char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (text != MAP_FAILED) {
-      struct xkb_keymap *new = xkb_keymap_new_from_buffer(
-          t->context, text, strnlen(text, size), XKB_KEYMAP_FORMAT_TEXT_V1,
-          XKB_KEYMAP_COMPILE_NO_FLAGS);
+      free(t->given);
+      t->given = strndup(text, size);
       munmap(text, size);
-      if (new) {
-        xkb_keymap_unref(t->keymap);
-        t->keymap = new;
-      }
     }
   }
   close(fd);
@@ -156,6 +167,8 @@ static void typist_global(void *data, struct wl_registry *r, uint32_t name,
   if (!strcmp(interface, fake_interface.name) && version >= 4 && !t->fake) {
     t->version = version < 6 ? version : 6;
     t->fake = wl_registry_bind(r, name, &fake_interface, t->version);
+  } else if (!strcmp(interface, boards_interface.name) && !t->boards) {
+    t->boards = wl_registry_bind(r, name, &boards_interface, 1);
   } else if (!strcmp(interface, wl_seat_interface.name) && !t->seat) {
     t->seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
     wl_seat_add_listener(t->seat, &seat_listener, t);
@@ -166,19 +179,103 @@ static void global_gone(void *d, struct wl_registry *r, uint32_t n) {
 }
 static const struct wl_registry_listener typist_registry = {typist_global, global_gone};
 
+static uint32_t now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+/* The modifiers of our keyboard, with some more and in some layout of it. */
+static void tell_modifiers(Typist *t, xkb_mod_mask_t more, xkb_layout_index_t layout) {
+  wl_proxy_marshal(t->board, BOARD_MODIFIERS,
+                   xkb_state_serialize_mods(t->state, XKB_STATE_MODS_DEPRESSED) | more,
+                   xkb_state_serialize_mods(t->state, XKB_STATE_MODS_LATCHED),
+                   xkb_state_serialize_mods(t->state, XKB_STATE_MODS_LOCKED), layout);
+}
+
+static void press(Typist *t, xkb_keycode_t code, int down) {
+  if (t->fake) {
+    wl_proxy_marshal(t->fake, KEYBOARD_KEY, code - 8, (uint32_t)(down != 0));
+    return;
+  }
+  if (code < sizeof t->held) t->held[code] = down != 0;
+  wl_proxy_marshal(t->board, BOARD_KEY, now(), code - 8, (uint32_t)(down != 0));
+  if (xkb_state_update_key(t->state, code, down ? XKB_KEY_DOWN : XKB_KEY_UP) & XKB_STATE_MODS_EFFECTIVE)
+    tell_modifiers(t, 0, 0);
+}
+
 void pd_typist_free(Typist *t) {
   if (t == NULL) return;
   if (t->display) {
+    if (t->board && t->state)
+      for (unsigned c = 8; c < sizeof t->held; c++) if (t->held[c]) press(t, c, 0);
     /* Everything asked for has to arrive before we go. */
     wl_display_roundtrip(t->display);
     wl_display_disconnect(t->display);
   }
+  free(t->given);
+  free(t->taken);
+  xkb_state_unref(t->state);
   xkb_keymap_unref(t->keymap);
   xkb_context_unref(t->context);
   free(t);
 }
 
-/* NULL if this is not KWin, or if it does not let us. */
+static xkb_keycode_t find(struct xkb_keymap *, xkb_keysym_t, xkb_mod_mask_t *, xkb_layout_index_t *);
+
+/* Goes over to the keymap we were given last, if it is another. Says whether. */
+static int take_keymap(Typist *t) {
+  if (t->given == NULL || (t->taken && !strcmp(t->given, t->taken))) return 0;
+  free(t->taken);
+  t->taken = t->given;
+  t->given = NULL;
+  struct xkb_keymap *new = xkb_keymap_new_from_string(
+      t->context, t->taken, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  if (new == NULL) return 0;
+  xkb_mod_mask_t with;
+  xkb_layout_index_t layout;
+  /* It may be of another program that types, with its keys anywhere. On any
+     keyboard proper, this is where Return is. */
+  if (find(new, XKB_KEY_Return, &with, &layout) != 36) {
+    xkb_keymap_unref(new);
+    return 0;
+  }
+  xkb_keymap_unref(t->keymap);
+  t->keymap = new;
+  return 1;
+}
+
+/* A keyboard like the one on the desk, so that every key has the number that it
+   has there. Games go by that number, and by nothing else. */
+static int plug_in(Typist *t) {
+  if (t->keymap == NULL)
+    t->keymap = xkb_keymap_new_from_names(t->context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  xkb_state_unref(t->state);
+  t->state = t->keymap ? xkb_state_new(t->keymap) : NULL;
+  if (t->state == NULL) return 0;
+  char *text = xkb_keymap_get_as_string(t->keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+  if (text == NULL) return 0;
+  size_t size = strlen(text) + 1, done = 0;
+  int fd = memfd_create("powerdeck-keymap", MFD_CLOEXEC);
+  while (fd >= 0 && done < size) {
+    ssize_t n = write(fd, text + done, size - done);
+    if (n <= 0) break;
+    done += (size_t)n;
+  }
+  free(text);
+  if (done == size) {
+    if (t->board == NULL)
+      t->board = wl_proxy_marshal_constructor(t->boards, CREATE_BOARD, &board_interface, t->seat, NULL);
+    if (t->board) {
+      wl_proxy_marshal(t->board, BOARD_KEYMAP, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)size);
+      tell_modifiers(t, 0, 0);
+    }
+  }
+  if (fd >= 0) close(fd);
+  return t->board != NULL && wl_display_roundtrip(t->display) >= 0;
+}
+
+/* NULL if the compositor has no way to type, or does not let us. */
 Typist *pd_typist_new(void) {
   Typist *t = calloc(1, sizeof *t);
   if (t == NULL) return NULL;
@@ -186,50 +283,73 @@ Typist *pd_typist_new(void) {
   t->display = wl_display_connect(NULL);
   if (t->display == NULL) goto no;
   wl_registry_add_listener(wl_display_get_registry(t->display), &typist_registry, t);
-  if (wl_display_roundtrip(t->display) < 0 || t->fake == NULL) goto no;
-  wl_proxy_marshal(t->fake, AUTHENTICATE, "PowerDeck", "Keys of a Stream Deck that press keys");
+  if (wl_display_roundtrip(t->display) < 0 || (t->fake == NULL && (t->boards == NULL || t->seat == NULL))) goto no;
+  if (t->fake) wl_proxy_marshal(t->fake, AUTHENTICATE, "PowerDeck", "Keys of a Stream Deck that press keys");
   /* The seat, then its keyboard, then the keymap. */
   for (int i = 0; i < 3; i++)
     if (wl_display_roundtrip(t->display) < 0) goto no;
+  take_keymap(t);
+  if (t->fake == NULL && !plug_in(t)) goto no;
   return t;
 no:
   pd_typist_free(t);
   return NULL;
 }
 
-static void press(Typist *t, xkb_keycode_t code, int down) {
-  wl_proxy_marshal(t->fake, KEYBOARD_KEY, code - 8, (uint32_t)(down != 0));
-}
-
-/* The key that gives a symbol, at the lowest level that does. */
+/* The key that gives a symbol, at the lowest level that does, in the first
+   layout that has it. */
 static xkb_keycode_t find(struct xkb_keymap *m, xkb_keysym_t want,
-                          xkb_mod_mask_t *with) {
+                          xkb_mod_mask_t *with, xkb_layout_index_t *layout) {
   xkb_keycode_t best = 0;
   xkb_level_index_t at = 0;
+  xkb_mod_index_t numlock = xkb_keymap_mod_get_index(m, XKB_MOD_NAME_NUM);
+  for (*layout = 0; best == 0 && *layout < xkb_keymap_num_layouts(m); ++*layout)
   for (xkb_keycode_t c = xkb_keymap_min_keycode(m); c <= xkb_keymap_max_keycode(m); c++) {
-    xkb_level_index_t levels = xkb_keymap_num_levels_for_key(m, c, 0);
+    xkb_level_index_t levels = xkb_keymap_num_levels_for_key(m, c, *layout);
     for (xkb_level_index_t l = 0; l < levels && (best == 0 || l < at); l++) {
       const xkb_keysym_t *syms;
-      if (c < 8 || xkb_keymap_key_get_syms_by_level(m, c, 0, l, &syms) != 1 || syms[0] != want)
+      if (c < 8 || xkb_keymap_key_get_syms_by_level(m, c, *layout, l, &syms) != 1 || syms[0] != want)
         continue;
       xkb_mod_mask_t masks[8];
-      size_t n = xkb_keymap_key_get_mods_for_level(m, c, 0, l, masks, 8);
+      size_t n = xkb_keymap_key_get_mods_for_level(m, c, *layout, l, masks, 8);
       if (n == 0) continue;
       best = c, at = l, *with = masks[0];
+      /* Numbers on the keypad: with Shift, it would be another key to some. */
+      for (size_t i = 0; i < n && numlock != XKB_MOD_INVALID; i++)
+        if (masks[i] == 1u << numlock) *with = masks[i];
     }
   }
+  if (best) --*layout;
   return best;
 }
 
-/* 0 is well, 1 means that no key of this layout gives it, 2 that KWin has gone. */
+/* It is kept between uses, as making it takes longer than typing. 0 if it is of
+   no use any more. */
+int pd_typist_ready(Typist *t) {
+  if (wl_display_roundtrip(t->display) < 0) return 0;
+  return !take_keymap(t) || t->fake || plug_in(t);
+}
+
+/* Whether there is a key for it. KWin finds some way if it can. */
+int pd_typist_can(Typist *t, uint32_t symbol) {
+  xkb_mod_mask_t with;
+  xkb_layout_index_t layout;
+  return t->fake || (symbol && find(t->keymap, symbol, &with, &layout));
+}
+
+/* 0 is well, 1 means that no key of this layout gives it, 2 that the compositor
+   has gone. */
 int pd_typist_key(Typist *t, uint32_t symbol, int down) {
-  if (t->version >= 6) {
+  if (t->fake && t->version >= 6) {
     wl_proxy_marshal(t->fake, KEYBOARD_KEYSYM, symbol, (uint32_t)(down != 0));
   } else {
     if (t->keymap == NULL) return 1;
     xkb_mod_mask_t with = 0;
-    xkb_keycode_t code = find(t->keymap, symbol, &with);
-    if (code == 0) return 1;
+    xkb_layout_index_t layout = 0;
+    xkb_keycode_t code = find(t->keymap, symbol, &with, &layout);
+    /* KWin does not say which layout is in use, nor take one. */
+    if (code == 0 || (t->fake && layout != 0)) return 1;
+    if (t->state) with &= ~xkb_state_serialize_mods(t->state, XKB_STATE_MODS_EFFECTIVE);
     /* What it takes to get at the symbol is held only while it goes down. */
     static const struct { const char *mod; xkb_keysym_t key; } needs[] = {
         {XKB_MOD_NAME_SHIFT, XKB_KEY_Shift_L}, {"Mod5", XKB_KEY_ISO_Level3_Shift}};
@@ -238,15 +358,28 @@ int pd_typist_key(Typist *t, uint32_t symbol, int down) {
       xkb_mod_index_t m = xkb_keymap_mod_get_index(t->keymap, needs[i].mod);
       if (m == XKB_MOD_INVALID || !(with & (1u << m))) continue;
       xkb_mod_mask_t ignored;
-      holds[i] = find(t->keymap, needs[i].key, &ignored);
-      if (holds[i] == 0) return 1;
+      xkb_layout_index_t whichever;
+      holds[i] = find(t->keymap, needs[i].key, &ignored, &whichever);
+      if (holds[i] == 0) {
+        if (t->board) continue; /* saying so will do */
+        return 1;
+      }
       with &= ~(1u << m);
     }
-    if (down && with != 0) return 1;
+    if (down && with != 0 && t->fake) return 1;
     for (int i = 0; i < 2; i++) if (holds[i]) press(t, holds[i], 1);
+    int other = down && t->board && (with != 0 || layout != 0);
+    if (other) tell_modifiers(t, with, layout);
     press(t, code, down);
+    if (other) tell_modifiers(t, 0, 0);
     for (int i = 1; i >= 0; i--) if (holds[i]) press(t, holds[i], 0);
   }
+  return wl_display_roundtrip(t->display) < 0 ? 2 : 0;
+}
+
+/* The key with this number, whatever is on it. */
+int pd_typist_code(Typist *t, uint32_t code, int down) {
+  press(t, code + 8, down);
   return wl_display_roundtrip(t->display) < 0 ? 2 : 0;
 }
 

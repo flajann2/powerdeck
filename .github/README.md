@@ -90,7 +90,7 @@ The second line starts it now, and in the background each time you log in. "Star
 
 Both packages bring hidapi with them, and the udev rule that lets you open the deck without root. If the deck was plugged in before you installed, unplug it and plug it back in once.
 
-For keys that send keystrokes, Hyprland and Sway need one thing more, and so does X11. KDE on Wayland needs nothing.
+Keys that send keystrokes need nothing more on Hyprland, Sway and KDE, except that on the first two `wtype` is for typing what is not on your keyboard layout. X11 does need more.
 
 ```
 aura -S wtype                 # Hyprland, Sway
@@ -171,10 +171,21 @@ Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui
 | `enter`, `pageup`      | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
 | `calc`, `mail`, `undo` | keys only some keyboards have                            |
 | `super`                | a modifier pressed by itself                             |
+| `key_q`                | the key where a US keyboard has its Q, whatever is on it |
 
 "Type text" is for whole phrases. It is typed as it is, line breaks included. It is also saved as it is, readable, so it is no place for a password.
 
 While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If it does not, write those by hand.
+
+### Games
+
+Most games go by which key is pressed, not by what is on it. PowerDeck presses the same key that your keyboard has for it, so recording as usual will do for most.
+
+If you use several keyboard layouts, switch on "Record exact keys, for games", under the keystrokes. Then it writes down the place of each key, such as `key_q`, and always presses that one. The switch stays as you leave it, for every key on the deck.
+
+Key presses arrive within a few milliseconds. The tests see to that.
+
+Many online games have rules about this. Path of Exile, for one, is widely understood to allow one action for each press, so do not put several on one key without looking that up.
 
 ### Pages for applications
 
@@ -190,14 +201,14 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 
 | Desktop         | Keystrokes with | Focus from |
 |-----------------|-----------------|------------|
-| Hyprland        | `wtype`         | Hyprland   |
-| Sway            | `wtype`         | `swaymsg`  |
+| Hyprland        | Hyprland itself | Hyprland   |
+| Sway            | Sway itself     | `swaymsg`  |
 | KDE, on Wayland | KDE itself      | KDE itself |
 | X11             | `xdotool`       | `xprop`    |
 
-`wtype`, `xdotool` and `xprop` have to be installed. The `.deb` and `.rpm` normally bring them along. None of it needs a udev rule or special rights.
+`xdotool` and `xprop` have to be installed, and `wtype` on Hyprland and Sway for characters that your keyboard layouts do not have. The `.deb` and `.rpm` normally bring them along. None of it needs a udev rule or special rights.
 
-- Keys are sent by what they give, not by where they are, so it does not matter which keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there it is always the first layout, and what that lacks cannot be typed.
+- Unless you record exact keys, they are sent by what they give, not by where they are, so it does not matter which keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there it is always the first layout, and what that lacks cannot be typed.
 - KDE may let only an installed PowerDeck do this, because it goes by the launcher entry. The window does it there, `powerdeck run` may not.
 - GNOME on Wayland offers neither, and the Flatpak cannot do it in KDE.
 

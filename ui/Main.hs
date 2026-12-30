@@ -28,10 +28,10 @@ import Data.Text.IO qualified as T
 import Foreign (nullPtr)
 import GHC.Clock (getMonotonicTime)
 import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding)
-import System.Directory (XdgDirectory (XdgData), getXdgDirectory)
+import System.Directory (XdgDirectory (XdgData, XdgState), createDirectoryIfMissing, doesFileExist, getXdgDirectory, removePathForcibly)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (dropExtension, takeFileName, (<.>))
+import System.FilePath (dropExtension, takeDirectory, takeFileName, (<.>))
 import System.IO
 import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigINT, sigTERM)
 
@@ -473,6 +473,17 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
   recordButton <- textButton "Record"
   tooltip recordButton "Press the keys instead of writing them"
   recording <- newIORef Nothing        -- the keys down, and what is written so far
+  -- Stays as it is left, for every key and the next start.
+  exactFile <- getXdgDirectory XdgState "powerdeck/exact-keys"
+  exactText <- text "Record exact keys, for games"
+  expandX exactText
+  exactSwitch <- switch
+  tooltip exactSwitch "Records which key it is, not what is on it. For games that ask for a key by its place, on keyboards with several layouts. Stays on until you turn it off."
+  setSwitch exactSwitch =<< doesFileExist exactFile
+  on1 exactSwitch "notify::active" $ \_ -> getSwitch exactSwitch >>= \yes ->
+    void (try (if yes then createDirectoryIfMissing True (takeDirectory exactFile) >> writeFile exactFile ""
+               else removePathForcibly exactFile) :: IO (Either IOException ()))
+  exactRow <- row 12 [pure exactText, pure exactSwitch]
   recordHint <- hint "Every key you press is written down, until you click Stop."
   visible recordHint False
   let recordFrom is = do
@@ -490,8 +501,9 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
     Nothing -> pure False
     Just (r, sofar) -> do
       let held = [m | (m, True) <- [(Ctrl, withControl e), (Alt, withAlt e), (Shift, withShift e), (Super, withSuper e)]]
-          (r', new) = record (if goesDown e then Pressed (keyCode e) (keySymbol e) (keyCharacter e) held
-                              else Released (keyCode e)) r
+      writing <- (\yes -> if yes then ByPlace else ByName) <$> getSwitch exactSwitch
+      let (r', new) = record writing (if goesDown e then Pressed (keyCode e) (keySymbol e) (keyCharacter e) held
+                                      else Released (keyCode e)) r
           written = sofar ++ toList new
       writeIORef recording (Just (r', written))
       forM_ new $ \_ -> setKeys (T.intercalate "," written)
@@ -554,7 +566,7 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
     , heading' "Picture", pure pictureRow, pure pictureWrong, pure paperRow
     , heading' "Label", pure labelView, pure fontRow, pure placeRow
     , heading' "When pressed", pure command
-    , heading' "Send keystrokes", pure strokesRow, pure recordHint, pure unable
+    , heading' "Send keystrokes", pure strokesRow, pure recordHint, pure exactRow, pure unable
     , heading' "Type text", pure typedView
     , heading' "On the deck", pure leadsRow, pure brighterRow, pure becomesRow
     , pure finalRow ]

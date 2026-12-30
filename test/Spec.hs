@@ -406,7 +406,7 @@ main = do
         K.parseKeys "delay-1" `shouldBe` Left "-1 is not a number of seconds"
         K.parseKeys "-x" `shouldBe` Left "there is no key called -x"
       it "are recorded once each, however long they are held" $ do
-        let play = snd . Data.List.mapAccumL (flip K.record) K.idle
+        let play = snd . Data.List.mapAccumL (flip (K.record K.ByName)) K.idle
             down n k c = K.Pressed n k c
             up = K.Released
             got ts = [t | Just t <- play ts]
@@ -418,6 +418,16 @@ main = do
         got [down 1 "comma" (Just ',') [], down 2 "plus" (Just '+') [], down 3 "space" (Just ' ') [], down 4 "Return" (Just '\r') []]
           `shouldBe` ["comma", "plus", "space", "enter"]
         got [down 24 "at" (Just '@') [K.AltGr], down 81 "KP_9" (Just '9') []] `shouldBe` ["@", "kp9"]
+      it "are recorded by their place, if you like, and sent that way" $ do
+        let got ts = [t | Just t <- snd (Data.List.mapAccumL (flip (K.record K.ByPlace)) K.idle ts)]
+        got [ K.Pressed 24 "at" (Just '@') [K.AltGr], K.Released 24, K.Pressed 29 "z" (Just 'z') [], K.Released 29
+            , K.Pressed 9 "Escape" Nothing [], K.Released 9, K.Pressed 105 "Control_R" Nothing [], K.Released 105, K.Pressed 191 "F13" Nothing [K.Ctrl] ]
+          `shouldBe` ["alt_gr+key_q", "key_y", "key_esc", "key_rightctrl", "ctrl+key_code183"]
+        K.parseKeys "shift+key_1,key_102nd,key_code183" `shouldBe` Right [[K.Hold K.Shift, K.Exactly 2], [K.Exactly 86], [K.Exactly 183]]
+        K.parseKeys "key_foo" `shouldBe` Left "there is no key called key_foo"
+        K.parseKeys "key_code999" `shouldBe` Left "there is no key called key_code999"
+        K.commands K.Xdotool (K.Keys "key_esc") `shouldBe` Right [(["keydown", "009", "sleep", "0.030", "keyup", "009", "sleep", "0.020"], "")]
+        K.commands K.Wtype (K.Keys "key_esc") `shouldSatisfy` either (const True) (const False)
       it "can all be sent once recorded" $
         forM_ (map (: []) ['!' .. '~'] ++ ["\228", "\1078"]) $ \c ->
           K.parseKeys (K.keyName "some_key" (Just (head c))) `shouldSatisfy` either (const False) ((== 1) . length)

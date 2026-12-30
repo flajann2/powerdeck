@@ -4,7 +4,7 @@
 --
 -- Keys are written as streamdeck-ui writes them: @ctrl+shift+t@ are held
 -- together, @ctrl+k,ctrl+c@ come one after the other, and @delay 2@ waits two
--- seconds.
+-- seconds. @key_q@ is the key where a US keyboard has its Q, whatever is on it.
 module PowerDeck.Keystrokes
   ( -- * Reading them
     Part (..)
@@ -15,10 +15,12 @@ module PowerDeck.Keystrokes
   , idle
   , Touch (..)
   , record
+  , Writing (..)
   , keyName
     -- * Sending them
   , Typing (..)
   , send
+  , getReady
     -- ** With which program
   , Tool (..)
   , commands
@@ -30,9 +32,11 @@ import Control.Monad
 import Data.Char (isAscii, isAsciiLower, isAsciiUpper, isDigit, isPrint, isSpace, ord, toLower, toUpper)
 import Data.List (find, intercalate)
 import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Word (Word32)
 import System.Directory (doesFileExist)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -53,6 +57,7 @@ data Modifier = Ctrl | Alt | AltGr | Shift | Super
 data Part
   = Hold Modifier
   | Tap String      -- ^ By its XKB name, such as @Return@
+  | Exactly Int     -- ^ The key at one place on the keyboard, by the number Linux has for it
   | Pause Int       -- ^ Milliseconds
   deriving (Eq, Show)
 
@@ -74,6 +79,9 @@ parseKeys = fmap (filter (not . null)) . mapM (fmap finish . mapM part . names) 
       p -> p
     part name = case map toLower name of
       "102nd" -> Right besideShift
+      'k' : 'e' : 'y' : '_' : place
+          | Just n <- M.lookup place placed -> Right (Exactly n)
+          | ("code", n) <- splitAt 4 place, not (null n), all isDigit n, length n <= 3, let c = read n, c > 0, c <= 247 -> Right (Exactly c)
       low | Just m <- lookup low modifiers -> Right (Hold m)
           | Just k <- M.lookup low keyNames -> Right (Tap k)
           | ("delay", n) <- splitAt 5 low -> case n of
@@ -164,10 +172,28 @@ keyNames, ourNames :: M.Map String String
 keyNames = M.fromList named
 ourNames = M.fromListWith (\_ first' -> first') [(xkb, ours) | (ours, xkb) <- named]
 
+-- | The keys of a keyboard by their places, with Linux's numbers and names for them.
+places :: [(Int, String)]
+places = concat
+  [ run' 1 "esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p leftbrace rightbrace enter leftctrl"
+  , run' 30 "a s d f g h j k l semicolon apostrophe grave leftshift backslash z x c v b n m comma dot slash rightshift"
+  , run' 55 "kpasterisk leftalt space capslock f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 numlock scrolllock"
+  , run' 71 "kp7 kp8 kp9 kpminus kp4 kp5 kp6 kpplus kp1 kp2 kp3 kp0 kpdot"
+  , run' 86 "102nd f11 f12", run' 96 "kpenter rightctrl kpslash sysrq rightalt"
+  , run' 102 "home up pageup left right end down pagedown insert delete mute volumedown volumeup"
+  , run' 119 "pause", run' 125 "leftmeta rightmeta compose" ]
+  where run' n = zip [n ..] . words
+
+placed :: M.Map String Int
+placed = M.fromList [(name, n) | (n, name) <- places]
+
+placeName :: Int -> Text
+placeName n = T.pack ("key_" <> fromMaybe ("code" <> show n) (lookup n places))
+
 -- Recording -------------------------------------------------------------------
 
 -- | Which keys are down, and a modifier that has not been used for anything yet.
-data Recorder = Recorder { down :: S.Set Int, alone :: Maybe Modifier }
+data Recorder = Recorder { down :: S.Set Int, alone :: Maybe (Int, Modifier) }
   deriving (Eq, Show)
 
 idle :: Recorder
@@ -180,20 +206,27 @@ data Touch
   | Released Int
   deriving (Eq, Show)
 
+-- | What to write down of a key: what is on it, or which one it is.
+data Writing = ByName | ByPlace
+  deriving (Eq, Show)
+
 -- | Says what to write down, if this completes anything. Keys that repeat while
 -- held count once. A modifier counts by itself only if nothing else was pressed.
-record :: Touch -> Recorder -> (Recorder, Maybe Text)
-record touch r = case touch of
+record :: Writing -> Touch -> Recorder -> (Recorder, Maybe Text)
+record writing touch r = case touch of
   Pressed code _ _ _ | S.member code (down r) -> (r, Nothing)
   Pressed code xkb char held
-    | Just m <- modifierKey xkb -> (now { alone = if null held then Just m else Nothing }, Nothing)
-    | otherwise -> (now { alone = Nothing }, Just (T.intercalate "+" (map modifierName (used held) ++ [keyName xkb char])))
+    | Just m <- modifierKey xkb -> (now { alone = if null held then Just (code, m) else Nothing }, Nothing)
+    | otherwise -> (now { alone = Nothing }, Just (T.intercalate "+" (map modifierName (used held) ++ [nameOf' code (keyName xkb char)])))
     where
       now = r { down = S.insert code (down r) }
       -- The character already says what AltGr did.
-      used = filter (\m -> m /= AltGr || not (maybe False isPrint char)) . (\hs -> [m | m <- [minBound ..], m `elem` hs])
-  Released code -> (r { down = S.delete code (down r), alone = Nothing }, modifierName <$> alone r)
-  where modifierName m = maybe T.empty (T.pack . fst) (find ((== m) . snd) modifiers)
+      used = filter (\m -> m /= AltGr || writing == ByPlace || not (maybe False isPrint char)) . (\hs -> [m | m <- [minBound ..], m `elem` hs])
+  Released code -> (r { down = S.delete code (down r), alone = Nothing }, (\(c, m) -> nameOf' c (modifierName m)) <$> alone r)
+  where
+    -- X counts eight higher.
+    nameOf' code name = if writing == ByPlace && code > 8 then placeName (code - 8) else name
+    modifierName m = maybe T.empty (T.pack . fst) (find ((== m) . snd) modifiers)
 
 modifierKey :: String -> Maybe Modifier
 modifierKey k = lookup k
@@ -223,7 +256,9 @@ data Typing = Keys Text | Words Text
 
 -- | Both are told names and characters rather than places on a keyboard, so what
 -- arrives is what was asked for on any layout. Neither needs special rights.
--- KDE's Wayland session takes neither, but has its own way, in "PowerDeck.KDE".
+-- Wtype numbers its keys as they come, and the first gets the number of Escape,
+-- which is what a game sees. So in Wayland sessions we press the keys ourselves,
+-- with "PowerDeck.KDE", and it is only for what no key of the layout gives.
 data Tool = Wtype | Xdotool
   deriving (Eq, Show)
 
@@ -239,12 +274,22 @@ send complain typing = do
   before <- swapMVar queue mine
   void $ forkIO $ (takeMVar before >> type' complain typing) `finally` putMVar mine ()
 
+-- | Makes what takes a while before the first key, so that this one is as quick
+-- as the rest.
+getReady :: IO ()
+getReady = lookupEnv "WAYLAND_DISPLAY" >>= \d -> unless (maybe True null d) $
+  void $ forkIO $ withTypist (const (pure ()))
+
 type' :: (String -> IO ()) -> Typing -> IO ()
 type' complain typing = do
   wayland <- there "WAYLAND_DISPLAY"
   x11 <- there "DISPLAY"
   if wayland then withTypist $ \case
-      Just kde -> either (pure . Just) (onKDE kde) (steps typing) >>= mapM_ complain
+      Just typist -> case steps typing of
+        Left why -> complain why
+        Right groups -> do
+          able <- and <$> mapM (canType typist <=< symbolOf) [s | s <- concat groups, isDown s, not (isPlace s)]
+          if able then onWayland typist groups >>= mapM_ complain else with Wtype
       Nothing  -> with Wtype
     else if x11 then with Xdotool
     else complain "there is no desktop to type on"
@@ -308,24 +353,41 @@ steps = \case
     down' p = case p of { Pause ms -> [Wait ms]; _ -> [Down p] }
     isPause = \case { Pause _ -> True; _ -> False }
 
-onKDE :: Typist -> [[Step]] -> IO (Maybe String)
-onKDE kde = go . concat
+isDown :: Step -> Bool
+isDown = \case { Down _ -> True; Letter _ -> True; _ -> False }
+
+isPlace :: Step -> Bool
+isPlace = \case { Down (Exactly _) -> True; _ -> False }
+
+symbolOf :: Step -> IO Word32
+symbolOf = \case
+  Letter c -> keyFor c
+  Down p -> keyNamed (nameOf p)
+  Up p -> keyNamed (nameOf p)
+  Wait _ -> pure 0
+
+nameOf :: Part -> String
+nameOf = \case { Tap k -> k; Hold m -> modifierSym m; Exactly n -> T.unpack (placeName n); Pause _ -> "" }
+
+onWayland :: Typist -> [[Step]] -> IO (Maybe String)
+onWayland typist = go . concat
   where
     go [] = pure Nothing
     go (s : rest) = one s >>= \case
       Nothing -> go rest
-      Just (Gone, _) -> pure (Just "KDE has stopped listening")
+      Just (Gone, _) -> pure (Just "the desktop has stopped listening")
       Just (NotOnThisLayout, what) -> pure (Just ("your keyboard layout has no key for " <> what))
     one = \case
       Wait ms -> Nothing <$ threadDelay (ms * 1000)
       Letter c -> keyFor c >>= \k -> do
-        failed <- keyDown kde k
-        maybe (fmap (, [c]) <$> keyUp kde k) (pure . Just . (, [c])) failed
+        failed <- keyDown typist k
+        maybe (fmap (, [c]) <$> keyUp typist k) (pure . Just . (, [c])) failed
+      Down (Exactly c) -> fmap (, "") <$> codeDown typist (fromIntegral c)
+      Up (Exactly c) -> fmap (, "") <$> codeUp typist (fromIntegral c)
       Down p -> let n = nameOf p in keyNamed n >>= fmap (fmap (, n)) . press n
-      Up p -> let n = nameOf p in keyNamed n >>= fmap (fmap (, n)) . keyUp kde
+      Up p -> let n = nameOf p in keyNamed n >>= fmap (fmap (, n)) . keyUp typist
     press _ 0 = pure (Just NotOnThisLayout)
-    press _ k = keyDown kde k
-    nameOf = \case { Tap k -> k; Hold m -> modifierSym m; Pause _ -> "" }
+    press _ k = keyDown typist k
 
 modifierSym :: Modifier -> String
 modifierSym = \case
@@ -340,11 +402,14 @@ commands tool = \case
               Xdotool -> (["type", "--delay", "12", "--file", "-"], t) ]
   keys -> do
     groups <- steps keys
+    when (tool == Wtype && any isPlace (concat groups)) $
+      Left "this desktop does not let PowerDeck press exact keys. Record them again without that"
     -- A program takes only so many arguments, and a recording can be long.
     Right [ (concat gs, "") | gs <- chunks 200 (map (\g -> concatMap (argument (lone g)) g) groups) ]
   where
     -- By themselves, modifiers are keys like any other.
-    lone g = null [() | Down (Tap _) <- g]
+    lone g = null [() | Down p <- g, isKey p]
+    isKey = \case { Tap _ -> True; Exactly _ -> True; _ -> False }
     argument alone' step = case tool of
       Xdotool -> case step of
         Down p -> ["keydown", name p]
@@ -358,7 +423,12 @@ commands tool = \case
         Up p   -> ["-p", exactly (name p)]
         Wait ms -> ["-s", show ms]
         Letter _ -> []
-    name = \case { Tap k -> k; Hold m -> modifierSym m; Pause _ -> "" }
+    name = \case
+      Tap k -> k
+      Hold m -> modifierSym m
+      -- A single digit would be the character.
+      Exactly n -> printf "%03d" (n + 8)
+      Pause _ -> ""
     -- wtype looks names up without regard to case, and then takes the small letter.
     exactly = \case
       [c] | isAsciiUpper c -> printf "U%04X" (ord c)

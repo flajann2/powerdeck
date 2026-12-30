@@ -137,6 +137,8 @@ uninstall: ## Undo make install; settings stay
 README_GEN = pandoc $(README_ORG) -f org -t gfm --wrap=none | \
   sed -E 's\#\]\((\./)?(docs|packaging|app|src|test|ui)/\#](/\2/\#g'
 
+README_PLAIN = sed -E 's/^``` ?[a-z]+$$/```/; /^\|/{s/ +\|/ |/g; s/-+/-/g; s/\| +/| /g}'
+
 $(README_MD): $(README_ORG)
 	@mkdir -p $(dir $@)
 	$(README_GEN) > $@
@@ -146,7 +148,10 @@ readme: $(README_MD) ## Export README.org to .github/README.md
 readme-check: ## Fail if .github/README.md doesn't match README.org
 	@# compares contents, not timestamps: checkouts (jj new, git checkout)
 	@# rewrite both files with arbitrary relative times
-	@$(README_GEN) | cmp -s - $(README_MD) || \
+	@# Versions of pandoc differ in how they pad tables and mark code, so that
+	@# does not count.
+	@want="$$($(README_GEN) | $(README_PLAIN))"; \
+	  [ -n "$$want" ] && [ "$$want" = "$$($(README_PLAIN) $(README_MD))" ] || \
 	  { echo "$(README_MD) is out of date; run 'make readme' and commit."; exit 1; }
 
 # ------------------------------------------------------------- release -------

@@ -48,5 +48,6 @@ heard :: Happened -> IO ()
 heard = \case
   Pressed deck page name key  -> say "pressed" deck page name key
   Released deck page name key -> say "released" deck page name key
+  _ -> pure ()   -- the rest is for clients: see PowerDeck.Plugins.Client
   where say what deck page name key = putStrLn
           ("Key " <> show key <> " " <> what <> ", page " <> show page <> " (" <> T.unpack name <> ") of deck " <> T.unpack deck)

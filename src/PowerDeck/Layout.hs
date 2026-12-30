@@ -8,6 +8,7 @@ module PowerDeck.Layout
   , Face (..)
   , Look (..)
   , Action (..)
+  , Claim (..)
   , plain
   , withoutPicture
     -- * Using one
@@ -17,11 +18,15 @@ module PowerDeck.Layout
   , open
   , current
   , looks
+  , lookOn
+  , looksOn
+  , everyLook
   , goTo
   , nextPage
   , forApplication
   , forApplicationCalled
   , press
+  , tells
   , remembered
     -- * Changing one
   , blank
@@ -43,6 +48,12 @@ module PowerDeck.Layout
   , putButton
   , swapButtons
   , guessSpec
+    -- * Pages of clients
+  , homePage
+  , placeClient
+  , placedAs
+  , withoutClients
+  , restore
   ) where
 
 import Codec.Picture (PixelRGB8 (..))
@@ -66,9 +77,18 @@ data Layout = Layout
   , dimAfter   :: Maybe Int       -- ^ Seconds without a key press
   , dimTo      :: Int             -- ^ Percent of the normal brightness
   , pageApps   :: Map Int Text    -- ^ Pages that belong to an application
+  , pageClients :: Map Int Claim  -- ^ Pages that another program has sent
   } deriving (Eq, Show)
 
 type Page = Map Key Button
+
+-- | Whose a page is, if a client has sent it.
+data Claim = Claim
+  { claimClient :: Text   -- ^ The name of the client
+  , claimSheet  :: Text   -- ^ What it calls the page itself
+  , claimMark   :: Text   -- ^ Stands for all it sent, so that it need not send that again
+  , claimCount  :: Int    -- ^ How many pages it sent for this deck
+  } deriving (Eq, Show)
 
 -- | A button has one face per state, and shows one of them.
 data Button = Button
@@ -85,10 +105,11 @@ data Look = Look
   { icon       :: Maybe FilePath
   , label      :: Maybe Label
   , background :: PixelRGB8
+  , faded      :: Bool             -- ^ Drawn in grey, and still, as nobody is there to act on it
   } deriving (Eq, Ord, Show)
 
 plain :: Look
-plain = Look Nothing Nothing (PixelRGB8 0 0 0)
+plain = Look Nothing Nothing (PixelRGB8 0 0 0) False
 
 -- | What to show when the picture cannot be: the label, on a warning red.
 withoutPicture :: Look -> Look
@@ -101,6 +122,7 @@ data Action
   | Brighten Int
   | GoTo Int
   | ShowFace Int
+  | Tell Text Text        -- ^ For a client to act on: its name, and a command in its own words
   deriving (Eq, Show)
 
 data View = View
@@ -109,6 +131,7 @@ data View = View
   , level  :: Int
   , lent   :: Maybe (Int, Int)    -- ^ The page an application brought forward, and the one before
   , rest   :: Rest
+  , around :: S.Set Text         -- ^ The clients that are connected
   } deriving (Eq, Show)
 
 -- | Whether the deck is dimmed.
@@ -126,13 +149,38 @@ data Effect
 
 open :: Layout -> View
 open l = View l (if M.member (firstPage l) (pages l) then firstPage l
-                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l) Nothing Awake
+                 else maybe 1 fst (M.lookupMin (pages l))) (brightnessLevel l) Nothing Awake S.empty
 
 current :: View -> Page
 current v = fromMaybe M.empty (M.lookup (page v) (pages (layout v)))
 
 looks :: Page -> Map Key Look
 looks = fmap (maybe plain look . shown)
+
+-- | How a face looks on the page with this number, given who is here. What only a
+-- client could act on is faded while that is away, and so is the rest of its pages,
+-- except for what still does something.
+lookOn :: Int -> View -> Face -> Look
+lookOn n v f = (look f) { faded = any (away . fst) (told f) || (orphan && not (any works (actions f))) }
+  where
+    away who = S.notMember who (around v)
+    orphan = maybe False (away . claimClient) (M.lookup n (pageClients (layout v)))
+    works = \case { ShowFace _ -> False; Tell _ _ -> False; _ -> True }
+
+-- | How every key of a page looks that has been given anything.
+looksOn :: Int -> View -> Map Key Look
+looksOn n v = maybe plain (lookOn n v) . shown <$> M.findWithDefault M.empty n (pages (layout v))
+
+-- | Of every state of every key there is.
+everyLook :: View -> [Look]
+everyLook v = [lookOn n v f | (n, p) <- M.toList (pages (layout v)), b <- M.elems p, f <- M.elems (faces b)]
+
+told :: Face -> [(Text, Text)]
+told f = [(who, what) | Tell who what <- actions f]
+
+-- | What pressing a key of the page on show says to clients that are here.
+tells :: Key -> View -> [(Text, Text)]
+tells key v = filter ((`S.member` around v) . fst) (maybe [] told (M.lookup key (current v) >>= shown))
 
 shown :: Button -> Maybe Face
 shown b = M.lookup (showing b) (faces b)
@@ -186,12 +234,16 @@ sameApp a b = not (T.null x || T.null y) && (x == y || final x == y || x == fina
       parts@(_ : _ : _ : _) -> last parts
       _ -> t
 
+-- | Clients are not told here, see 'tells'. While one that a key is for is away, the
+-- key does not switch its state either: nothing has happened.
 press :: Key -> View -> (View, [Effect])
 press key v = case M.lookup key (current v) >>= shown of
   Nothing   -> (v, [])
-  Just face -> L.foldl' act (v, []) (actions face)
+  Just face -> L.foldl' (act (any ((`S.notMember` around v) . fst) (told face))) (v, []) (actions face)
   where
-    act (now, done) a = case a of
+    act away (now, done) a = case a of
+      Tell _ _ -> (now, done)
+      ShowFace _ | away -> (now, done)
       Brighten n -> (now { level = max 0 (min 100 (level now + n)) }, done)
       GoTo n | Just there <- goTo n now -> (there, done)
       ShowFace n | Just b <- M.lookup key (current v), M.member n (faces b) ->
@@ -209,7 +261,7 @@ remembered v = (layout v) { firstPage = ownPage v, brightnessLevel = level v }
 blank :: Layout
 blank = Layout
   { pages = M.singleton 1 M.empty, pageNames = M.empty, firstPage = 1
-  , brightnessLevel = 80, dimAfter = Just 1800, dimTo = 10, pageApps = M.empty }
+  , brightnessLevel = 80, dimAfter = Just 1800, dimTo = 10, pageApps = M.empty, pageClients = M.empty }
 
 emptyFace :: Face
 emptyFace = Face plain []
@@ -241,7 +293,8 @@ removePage n v
   where
     gone = let w = overPages (M.delete n) v
            in w { layout = (layout w) { pageNames = M.delete n (pageNames (layout w))
-                                  , pageApps = M.delete n (pageApps (layout w)) } }
+                                  , pageApps = M.delete n (pageApps (layout w))
+                                  , pageClients = M.delete n (pageClients (layout w)) } }
     left = pages (layout gone)
 
 -- | An empty name takes it back to its number.
@@ -357,3 +410,69 @@ guessSpec l
   | highest < 15 = originalV2
   | otherwise    = xl
   where highest = maximum (0 : [k | p <- M.elems (pages l), Key k <- M.keys p])
+
+-- | Where to go from the pages of clients: the first that is nobody's.
+homePage :: Layout -> Maybe Int
+homePage l = fst <$> M.lookupMin (M.withoutKeys (pages l) (M.keysSet (pageClients l)))
+
+-- | Puts the pages of a client in place, under its name and with its mark. Each comes
+-- with what the client calls it, its title, and how to make it, given which number
+-- each of them has. Those it sent before are replaced and keep their numbers, so what
+-- leads there still does, and those it no longer sends are removed. If these very
+-- pages are there already, they stay as they are, with anything the user has changed.
+placeClient :: Text -> Text -> [(Text, Text, (Text -> Maybe Int) -> Page)] -> View -> View
+placeClient who mark sheets v
+  | null sheets && M.null mine = v
+  | placedAs who mark (layout v) = v
+  | otherwise = v { layout = after, page = onShow }
+  where
+    l = layout v
+    mine = M.fromList [(claimSheet c, n) | (n, c) <- M.toList (pageClients l), claimClient c == who]
+    numbers = M.fromList (assign [n | n <- [1 ..], S.notMember n (spoken l)] [i | (i, _, _) <- sheets])
+    assign free (i : is) = case (M.lookup i mine, free) of
+      (Just n, _)   -> (i, n) : assign free is
+      (_, n : rest') -> (i, n) : assign rest' is
+      _ -> []
+    assign _ [] = []
+    old = S.fromList (M.elems mine)
+    new f = M.fromList [(n, f s) | s@(i, _, _) <- sheets, Just n <- [M.lookup i numbers]]
+    renewed' f was = M.union (new f) (M.withoutKeys was old)
+    after = atLeastOne l
+      { pages = renewed' (\(_, _, make) -> make (`M.lookup` numbers)) (pages l)
+      , pageNames = M.filter (not . T.null . T.strip) (renewed' (\(_, t, _) -> t) (pageNames l))
+      , pageApps = M.filterWithKey (\n _ -> S.notMember n old || n `elem` M.elems numbers) (pageApps l)
+      , pageClients = renewed' (\(i, _, _) -> Claim who i mark (length sheets)) (pageClients l) }
+    atLeastOne x = if M.null (pages x) then x { pages = M.singleton 1 M.empty } else x
+    onShow | M.member (page v) (pages after) = page v
+           | otherwise = fromMaybe 1 (homePage after <|> (fst <$> M.lookupMin (pages after)))
+
+-- | Whether the pages a client sent with this mark are all there.
+placedAs :: Text -> Text -> Layout -> Bool
+placedAs who mark l = case filter ((== who) . claimClient) (M.elems (pageClients l)) of
+  [] -> False
+  cs -> all (\c -> claimMark c == mark && claimCount c == length cs) cs
+
+-- | Only what is the user's own, for programs that know nothing of clients.
+withoutClients :: Layout -> Layout
+withoutClients l
+  | M.null (pageClients l) = l
+  | otherwise = l
+      { pages = if M.null own then M.singleton 1 M.empty else own
+      , pageNames = left (pageNames l), pageApps = left (pageApps l), pageClients = M.empty
+      , firstPage = if gone (firstPage l) then fromMaybe 1 (homePage l) else firstPage l }
+  where
+    gone n = M.member n (pageClients l)
+    left m = M.withoutKeys m (M.keysSet (pageClients l))
+    own = M.map (M.map (\b -> b { faces = M.map stay (faces b) })) (left (pages l))
+    stay f = f { actions = filter (\case { GoTo n -> not (gone n); _ -> True }) (actions f) }
+
+-- | Goes back to an earlier layout and page. Clients may have sent pages since, which
+-- is not the user's doing, so those stay.
+restore :: Layout -> Int -> View -> View
+restore was n v = v { layout = back, page = if M.member n (pages back) then n else page (open back) }
+  where
+    now = layout v
+    since = M.filterWithKey (\k c -> M.lookup k (pageClients was) /= Just c
+      && (M.notMember k (pages was) || M.member k (pageClients was))) (pageClients now)
+    keep' f = M.union (M.intersection (f now) since) (M.withoutKeys (f was) (M.keysSet since))
+    back = was { pages = keep' pages, pageNames = keep' pageNames, pageApps = keep' pageApps, pageClients = keep' pageClients }

@@ -98,13 +98,21 @@ drawLookAt scale deckSide l = do
       Right b -> first ((path <> ": ") <>) <$> decode side (fitSquare (background l) side) b
   traverse (letter scale deckSide l) bare
 
--- | Puts the label of a look on a picture drawn without it.
+-- | Puts the label of a look on a picture drawn without it, and then fades it if it is
+-- to be faded.
 letter :: Int -> Int -> Look -> Animation (Image PixelRGB8) -> IO (Animation (Image PixelRGB8))
-letter scale deckSide l film = case label l of
+letter scale deckSide l film = dulled =<< case label l of
   Nothing -> pure film
   Just t  -> do
     written <- drawLabel scale (scale * deckSide) t
     traverseFrames (evaluate . over written) film
+  where
+    -- Only the first frame, as nothing is going on.
+    dulled a | faded l = still <$> evaluate (pixelMap grey (frameShown (NE.head (frames a))))
+             | otherwise = pure a
+    grey (PixelRGB8 r g b) = PixelRGB8 n n n
+      where n = fromIntegral (24 + (77 * int r + 150 * int g + 29 * int b) `div` 640)
+            int = fromIntegral :: Pixel8 -> Int
 
 -- | Settings may come from anyone, and so name anything: only files will do, not
 -- devices, which can go on for ever.

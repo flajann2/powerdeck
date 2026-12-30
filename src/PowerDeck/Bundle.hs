@@ -153,7 +153,7 @@ data Doing = Doing
   , doingPage  :: Text
   , doingKey   :: Int            -- ^ From 1
   , doingState :: Maybe Int      -- ^ If it has several
-  , doingWhat  :: Action         -- ^ 'Run', 'PressKeys' or 'TypeText'
+  , doingWhat  :: Action         -- ^ 'Run', 'PressKeys', 'TypeText' or 'Tell'
   } deriving (Eq, Show)
 
 -- | Everything that pages can do outside of the deck, in every state of every
@@ -163,7 +163,7 @@ doings s =
   [ Doing serial (pageTitle l n) (k + 1) (if M.size (faces b) > 1 then Just i else Nothing) a
   | (serial, l) <- M.toList s, (n, p) <- M.toList (pages l), (Key k, b) <- M.toList p, (i, f) <- M.toList (faces b)
   , a <- actions f, outside a ]
-  where outside = \case { Run _ -> True; PressKeys _ -> True; TypeText _ -> True; _ -> False }
+  where outside = \case { Run _ -> True; PressKeys _ -> True; TypeText _ -> True; Tell _ _ -> True; _ -> False }
 
 -- | Text as it really is: nothing in it can hide the rest, turn it around or pass
 -- for a new line.

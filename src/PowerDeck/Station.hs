@@ -8,6 +8,7 @@ module PowerDeck.Station
   , settingsNow
   , follow
   , resting
+  , attendance
   , dimOrWake
   , takeIn
   , addIn
@@ -35,6 +36,7 @@ data Station = Station
   { views    :: TVar (Map String (TVar View))   -- ^ By serial number
   , attached :: TVar (Map String Spec)          -- ^ Those working now
   , trouble  :: TVar (Maybe String)             -- ^ Why a deck could not be used
+  , clients  :: TVar (S.Set Text)               -- ^ Other programs that are connected and have pages
   , presses  :: TChan Press                     -- ^ And releases. To be read from a copy, see 'dupTChan'
   }
 
@@ -42,15 +44,14 @@ data Station = Station
 data Press = Press
   { stroke      :: Stroke
   , pressedOn   :: String   -- ^ Serial number
-  , pressedPage :: Int      -- ^ Where it was, before the press led elsewhere
-  , pressedTitle :: Text    -- ^ And what that page was called
+  , pressedFrom :: From     -- ^ Where it was, before the press led elsewhere
   , pressedKey  :: Key
   } deriving (Eq, Show)
 
 newStation :: Settings -> IO Station
 newStation s = Station
   <$> (newTVarIO =<< traverse (newTVarIO . open) (if M.null s then M.singleton "" blank else s))
-  <*> newTVarIO M.empty <*> newTVarIO Nothing <*> newBroadcastTChanIO
+  <*> newTVarIO M.empty <*> newTVarIO Nothing <*> newTVarIO S.empty <*> newBroadcastTChanIO
 
 -- | Keeps at it until stopped.
 attend :: (Notice -> IO ()) -> Station -> IO a
@@ -68,7 +69,7 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
     look' d = handle (complain d) $
       withDeck d $ \deck ->
         bracket (atomically (claim d)) (\(serial, _) -> atomically (modifyTVar' (attached station) (M.delete serial))) $
-          \(serial, view) -> serveWith (\s (p, title) k -> writeTChan (presses station) (Press s serial p title k)) tell view deck
+          \(serial, view) -> serveWith (\s from k -> writeTChan (presses station) (Press s serial from k)) tell view deck
 
     -- Being unplugged is nothing to complain about.
     complain d e = do
@@ -90,13 +91,23 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
         (_, [("", v)]) -> writeTVar (views station) (M.singleton serial v) >> use serial v
         (_, [(name, v)]) | M.notMember name busy -> use name v
         _ -> do
-          v <- newTVar (open blank)
+          v <- newTVar =<< opened station blank
           writeTVar (views station) (M.insert serial v known)
           use serial v
 
 -- | Everything as it stands, for saving.
 settingsNow :: Station -> STM Settings
 settingsNow station = traverse (fmap remembered . readTVar) . M.delete "" =<< readTVar (views station)
+
+-- | Opened for the clients that are here.
+opened :: Station -> Layout -> STM View
+opened station l = (\here -> (open l) { around = here }) <$> readTVar (clients station)
+
+-- | Says which clients are here from now on. The keys of the others are faded.
+attendance :: S.Set Text -> Station -> STM ()
+attendance here station = readTVar (clients station) >>= \before -> when (here /= before) $ do
+  writeTVar (clients station) here
+  readTVar (views station) >>= mapM_ (\v -> modifyTVar' v (\w -> w { around = here }))
 
 -- | Has every deck show what goes with the application that has the focus now.
 -- Empty is for none. It may go by several names.
@@ -131,8 +142,8 @@ takeIn here new station = do
         [l] | strangers, isJust (M.lookup here known) -> M.singleton here l
         _ -> new
   added <- flip M.traverseWithKey meant $ \serial l -> case M.lookup serial known of
-    Just v  -> v <$ writeTVar v (open l)
-    Nothing -> newTVar (open l)
+    Just v  -> v <$ (writeTVar v =<< opened station l)
+    Nothing -> newTVar =<< opened station l
   unless (M.null meant) $ writeTVar (views station) (M.union added known)
   pure (M.keys meant)
 
@@ -149,7 +160,7 @@ addIn here new station = do
       let to = if strangers && M.member here known then here else serial
       M.lookup to <$> readTVar (views station) >>= \case
         Nothing -> do
-          v <- newTVar (open l)
+          v <- newTVar =<< opened station l
           ([to], []) <$ modifyTVar' (views station) (M.insert to v)
         Just v -> do
           before <- readTVar v

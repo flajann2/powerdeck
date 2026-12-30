@@ -33,7 +33,7 @@ import System.FilePath (takeFileName, (</>))
 import System.IO (IOMode (ReadWriteMode), hClose, hFlush)
 import System.Process (readProcess)
 import System.Timeout (timeout)
-import Test.Hspec hiding (Spec)
+import Test.Hspec hiding (Spec, around)
 import Text.Printf (printf)
 
 import PowerDeck
@@ -363,6 +363,48 @@ main = do
         map actions (M.elems (faces (current v M.! Key 3))) `shouldBe` [[Run "a"], [Run "b"]]
         actions (faceAt (Key 3) (chooseFace (Key 3) 1 v)) `shouldBe` [Run "a"]
         actions (faceAt (Key 3) (removeFace (Key 3) v)) `shouldBe` [Run "a"]
+
+    describe "pages of clients" $ do
+      let page' says _ = M.singleton (Key 0) (Button 1 (M.fromList [(1, says 2), (2, says 1)]))
+          two n = [("a", "A", page' (\s -> Face plain [ShowFace s, Tell "c" n])), ("b", "B", \number -> M.singleton (Key 1) (Button 1 (M.singleton 1 (Face plain [GoTo m | Just m <- [number "a"]]))))]
+          v0 = open blank
+          placed = placeClient "c" "1" (two "x") v0
+          here v = v { around = S.singleton "c" }
+      it "come after yours, and are not replaced while they are the same" $ do
+        M.keys (pages (layout placed)) `shouldBe` [1, 2, 3]
+        (page placed, homePage (layout placed), placedAs "c" "1" (layout placed), placedAs "c" "2" (layout placed)) `shouldBe` (1, Just 1, True, False)
+        let mine = renamePage 2 "Mine" placed
+        placeClient "c" "1" (two "x") mine `shouldBe` mine
+        placedAs "c" "1" (layout (removePage 3 placed)) `shouldBe` False
+      it "keep their numbers when they change, and go when they are no longer sent" $ do
+        let v = placeClient "c" "2" (reverse (drop 1 (two "y"))) placed { page = 2 }
+        (M.keys (pages (layout v)), page v, pageTitle (layout v) 3) `shouldBe` ([1, 3], 1, "B")
+        M.keys (pages (layout (placeClient "d" "1" (two "z") placed))) `shouldBe` [1 .. 5]
+      it "do nothing and are grey while it is away, but still lead elsewhere" $ do
+        let v = placed { page = 2 }
+        (tells (Key 0) v, press (Key 0) v) `shouldBe` ([], (v, []))
+        tells (Key 0) (here v) `shouldBe` [("c", "x")]
+        showing (current (fst (press (Key 0) (here v))) M.! Key 0) `shouldBe` 2
+        page (fst (press (Key 1) placed { page = 3 })) `shouldBe` 2
+        map (map faded . M.elems) [looksOn 2 v, looksOn 3 v, looksOn 2 (here v)] `shouldBe` [[True], [False], [False]]
+      it "still reach it from a copy on another page" $ do
+        let v = putButton (Key 5) (current placed { page = 2 } M.! Key 0) placed
+        (tells (Key 5) (here v), fmap faded (looksOn 1 v)) `shouldBe` ([("c", "x")], M.singleton (Key 5) True)
+      it "are kept in the settings, but not in streamdeck-ui's" $ do
+        let s = M.singleton "A" (layout placed)
+        decodeSettings (encodeSettings s) `shouldBe` Right s
+        withoutClients (layout placed) { firstPage = 3 } `shouldBe` blank
+      it "survive undoing a change from before they came" $ do
+        let edited = editFace (Key 7) (\f -> f { actions = [Run "a"] }) v0
+            back = restore blank 1 (placeClient "c" "1" (two "x") edited)
+        layout back `shouldBe` layout placed
+        -- One of yours that has gone, and whose number it took, is worth more.
+        let lost = blank { pages = M.fromList [(1, M.empty), (2, M.singleton (Key 3) (Button 1 (M.singleton 1 (Face plain [Run "b"]))))] }
+        M.lookup 2 (pages (layout (restore lost 2 placed))) `shouldBe` M.lookup 2 (pages lost)
+      it "are drawn in grey, and stand still" $ do
+        Right a <- drawLook 72 plain { icon = Just (fixture "moving.webp"), faded = True }
+        let i = frameShown (NE.head (frames a))
+        (length (frames a), and [r == g && g == b | x <- [0, 9 .. 71], y <- [0, 9 .. 71], PixelRGB8 r g b <- [pixelAt i x y]]) `shouldBe` (1, True)
 
     describe "commands split as Python's shlex does" $
       forM_ commands $ \line -> do
@@ -720,7 +762,7 @@ main = do
     describe "serving a layout" $ do
       let say t = plain { label = Just (Label t "" 14 (PixelRGB8 255 255 255) Centred Middle) }
           button t as = Button 1 (M.singleton 1 (Face (say t) as))
-          two dim = (\ps d t -> Layout ps M.empty 1 80 d t M.empty) (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
+          two dim = (\ps d t -> Layout ps M.empty 1 80 d t M.empty M.empty) (M.fromList [ (1, M.fromList [(Key 0, button "go" [GoTo 2]), (Key 1, button "gone" [GoTo 7])])
                                        , (2, M.fromList [(Key 3, button "back" [GoTo 1])]) ]) dim 10
           down k = Just (B.pack ([1, 0, 15, 0] ++ [if i == k then 1 else 0 | i <- [0 .. 14 :: Int]]))
           up = down (-1)
@@ -790,7 +832,7 @@ main = do
         (t, _, input) <- fake 0
         view <- newTVarIO (open (two (Just 1)) { pageNames = M.singleton 2 "Music" })
         heard <- newTVarIO []
-        let (one, music) = ((1, "Page 1"), (2, "Music"))
+        let (one, music) = (From 1 "Page 1" [], From 2 "Music" [])
             passed s p k = modifyTVar' heard ((s, p, k) :)
         _ <- timeout 5000000 (runDeck originalV2 t (\d -> race_ (serveWith passed (\_ -> pure ()) view d) $ do
           threadDelay 300000
@@ -813,7 +855,7 @@ main = do
       it "keeps the picture up, and reads it once, while its label is typed" $ do
         g <- newGallery 1 72 (\_ film -> pure film)
         let l t = plain { icon = Just (fixture "moving.webp"), label = (\x -> Label x "" 14 (PixelRGB8 255 255 255) Centred Middle) <$> t }
-            lettered t = Layout (M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face (l t) []))))) M.empty 1 80 Nothing 10 M.empty
+            lettered t = Layout (M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face (l t) []))))) M.empty 1 80 Nothing 10 M.empty M.empty
         a <- art g (l Nothing) >>= wait
         b <- art g (l (Just "Hi")) >>= wait
         (map frameMillis (toList (frames a)) == map frameMillis (toList (frames b)), a == b) `shouldBe` (True, False)

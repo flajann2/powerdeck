@@ -115,6 +115,7 @@ fromLayout l = object
   where onePage n p = object (catMaybes
           [ ("name" .=) <$> M.lookup n (pageNames l)
           , ("application" .=) <$> M.lookup n (pageApps l)
+          , ("client" .=) . fromClaim <$> M.lookup n (pageClients l)
           , Just ("buttons" .= M.map fromButton (M.mapKeysMonotonic (\(Key k) -> k) p)) ])
 
 fromButton :: Button -> Value
@@ -142,6 +143,10 @@ fromAction = \case
   Brighten n  -> object ["brightness" .= n]
   GoTo n      -> object ["page" .= n]
   ShowFace n  -> object ["face" .= n]
+  Tell who c  -> object ["tell" .= object ["client" .= who, "command" .= c]]
+
+fromClaim :: Claim -> Value
+fromClaim c = object ["name" .= claimClient c, "page" .= claimSheet c, "mark" .= claimMark c, "of" .= claimCount c]
 
 showColour :: PixelRGB8 -> Text
 showColour (PixelRGB8 r g b) = T.pack (printf "#%02x%02x%02x" r g b)
@@ -161,13 +166,18 @@ toLayout :: Value -> Parser Layout
 toLayout = withObject "deck" $ \o -> do
   ps <- o .: "pages" :: Parser (Map Int Value)
   when (M.null ps) $ fail "a deck needs at least one page"
-  both <- traverse (withObject "page" $ \p -> (,,) <$> p .:? "name" <*> p .:? "application" <*> (traverse toButton =<< p .:? "buttons" .!= M.empty)) ps
-  Layout ((\(_, _, bs) -> M.mapKeysMonotonic Key bs) <$> both) (M.mapMaybe (\(name', _, _) -> name') both)
+  both <- traverse (withObject "page" $ \p -> (,,,) <$> p .:? "name" <*> p .:? "application"
+    <*> (traverse toButton =<< p .:? "buttons" .!= M.empty) <*> (traverse toClaim =<< p .:? "client")) ps
+  Layout ((\(_, _, bs, _) -> M.mapKeysMonotonic Key bs) <$> both) (M.mapMaybe (\(name', _, _, _) -> name') both)
     <$> o .:? "first_page" .!= 1
     <*> o .:? "brightness" .!= brightnessLevel blank
     <*> o .:? "dim_after_seconds"
     <*> o .:? "dim_to_percent" .!= dimTo blank
-    <*> pure (M.mapMaybe (\(_, app, _) -> app) both)
+    <*> pure (M.mapMaybe (\(_, app, _, _) -> app) both)
+    <*> pure (M.mapMaybe (\(_, _, _, c) -> c) both)
+
+toClaim :: Value -> Parser Claim
+toClaim = withObject "client" $ \o -> Claim <$> o .: "name" <*> o .: "page" <*> o .: "mark" <*> o .: "of"
 
 toButton :: Value -> Parser Button
 toButton = withObject "button" $ \o -> do
@@ -179,7 +189,7 @@ toButton = withObject "button" $ \o -> do
 toFace :: Value -> Parser Face
 toFace = withObject "face" $ \o -> Face
   <$> (Look <$> o .:? "icon" <*> (traverse toLabel =<< o .:? "label")
-            <*> (maybe (pure (background plain)) colour =<< o .:? "background"))
+            <*> (maybe (pure (background plain)) colour =<< o .:? "background") <*> pure False)
   <*> (traverse toAction =<< o .:? "actions" .!= [])
 
 toLabel :: Value -> Parser Label
@@ -198,6 +208,7 @@ toAction = withObject "action" $ \o -> case KM.toList o of
     "brightness" -> Brighten <$> parseJSON v
     "page"       -> GoTo <$> parseJSON v
     "face"       -> ShowFace <$> parseJSON v
+    "tell"       -> withObject "tell" (\t -> Tell <$> t .: "client" <*> t .: "command") v
     other        -> fail ("unknown action " <> show other)
   _ -> fail "an action has exactly one entry, such as {\"run\": \"kitty\"}"
 

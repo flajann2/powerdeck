@@ -52,12 +52,12 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Notices changed pictures**: save over an icon, and its keys show the new one within a few seconds.
 - **Settings you can read**: one JSON file, saved as you go.
 - **Plugins**: other programs, in any language, can follow the keys and change what is on show. In the AUR packages, or when you build it yourself: see Plugins below.
+- **Pages from other programs**: a program can send PowerDeck pages of its own, with their keys and pictures, and act on them when they are pressed. See "Pages from a program" below.
 - `powerdeck`, for the terminal: `run`, `pages`, `play`, `list`, `doctor` and `inspect`.
 
 ### Not yet
 
 - Animated PNG, which shows as a still.
-- Plugins that change a key's label or picture.
 - The rest of the plan, under Architecture below.
 
 ## Decks
@@ -306,6 +306,110 @@ Both are good places to start your own: `examples/Plugin.hs` and `examples/plugi
 
 A plugin first says `Hello`, and again if PowerDeck has been restarted, and needs a name that no other plugin uses. Each message is a few ZeroMQ frames: `HELLO` or `ACK` alone, or `DATA`, a sequence number and one of the above, those two in CBOR. The details are in `src/PowerDeck/Plugins/Message.hs`, and may still change.
 
+### Pages from a program
+
+A plugin can also bring pages of its own. Then it is a client: it describes its keys, how they look and what each of them should tell it, and PowerDeck does the rest. You need not set up anything. [Music](https://github.com/flajann2/music) does this: its scores and a keyboard to play on appear on the deck when you start it.
+
+- While the client is away, its keys are grey and do nothing. When it comes back they work again at once, and nothing has to be sent again, even if PowerDeck or the computer has been restarted meanwhile.
+- Keys that only lead to another page keep working, so you are never stuck on a grey one.
+- The pages are in your list like any other. You can change them, and copy their keys to your own pages, where they still reach the client. When the client sends a new design, that replaces your changes on its pages, but not the copies.
+- If you remove its page, it comes back the next time the client connects.
+- A client cannot run commands or press keys on your computer through PowerDeck. All its keys can do is tell it that they were pressed, turn pages and switch states.
+- A press reaches the client in about a millisecond, before anything is drawn.
+- streamdeck-ui's file does not get these pages.
+
+1.  In Haskell
+
+    `PowerDeck.Plugins.Client` looks after the connection, so that this is a whole client:
+
+    ``` haskell
+    {-# LANGUAGE OverloadedStrings #-}
+    import Control.Concurrent (threadDelay)
+    import Control.Monad (forever)
+    import PowerDeck.Plugins.Client
+
+    main :: IO ()
+    main = withClient "lamp" design heard (\_ -> forever (threadDelay 1000000))
+      where
+        design _decks = pure (Design [Sheet "" "main" "Lamp" [on, off]] [])
+        on  = pad 0 "on"  (padFace "On")  { padPaper = "#14532d" }
+        off = pad 1 "off" (padFace "Off") { padPaper = "#7f1d1d" }
+        heard (KeyDown command _) = putStrLn ("Lamp " <> show command)
+        heard _ = pure ()
+    ```
+
+    `redesign` sends new pages if they have changed, `showSheet` brings one to the front, and `showFace` switches the state of a key.
+
+2.  In any other language
+
+    `examples/client.py` is the same in Python, and does all of the following itself:
+
+    ``` fish
+    python examples/client.py
+    ```
+
+    The conversation, after `HELLO`, in the frames described above:
+
+    | The client says               | PowerDeck answers                               |
+    |-------------------------------|-------------------------------------------------|
+    | `Attach` 1                    | `Decks` 1, and the decks there are              |
+    | `Resume` mark                 | `Welcome` if it has those pages, or `SendPages` |
+    | `Offer` mark, pages, pictures | `Welcome`, or `Refused` and why                 |
+    | `StillHere`, every second     | nothing, or `WhoAreYou`: attach again           |
+    | `Leave`                       | nothing. The pages go grey at once.             |
+
+    - The **mark** is any text that stands for all you would send. A checksum of it will do. It must differ when the pages do, and be the same when they are the same.
+    - `Decks` comes again whenever a deck is plugged in or unplugged. Answer it with `Resume`, as before.
+    - PowerDeck acknowledges each message with `ACK` as well.
+    - A client that says nothing for 3.5 seconds counts as gone.
+    - An `Offer` can come at any time, to change the pages. Only keys that differ are drawn.
+    - Names are for good: the pages are kept under the name of the client, its ZeroMQ identity.
+
+    Each message is an array in CBOR: its number, and then its fields.
+
+    | To PowerDeck | Number | Fields                                           |
+    |--------------|--------|--------------------------------------------------|
+    | `ShowPage`   | 0      | deck, page number                                |
+    | `ShowState`  | 1      | deck, page number, key, state                    |
+    | `Attach`     | 2      | version of the protocol, which is 1              |
+    | `Resume`     | 3      | mark                                             |
+    | `Offer`      | 4      | mark, list of pages, list of pictures            |
+    | `StillHere`  | 5      |                                                  |
+    | `Leave`      | 6      |                                                  |
+    | `ShowSheet`  | 7      | deck, name of a page of yours: brings it forward |
+    | `ShowFaceOf` | 8      | deck, name of a page of yours, key, state        |
+
+    | From PowerDeck | Number | Fields                                    |
+    |----------------|--------|-------------------------------------------|
+    | `Pressed`      | 0      | deck, page number, page name, key         |
+    | `Released`     | 1      | the same                                  |
+    | `Decks`        | 2      | version of the protocol, list of decks    |
+    | `Welcome`      | 3      |                                           |
+    | `SendPages`    | 4      |                                           |
+    | `Refused`      | 5      | why, for people to read                   |
+    | `WhoAreYou`    | 6      |                                           |
+    | `CommandDown`  | 7      | the key's command, deck, page number, key |
+    | `CommandUp`    | 8      | the same                                  |
+
+    For its own keys a client gets `CommandDown` and `CommandUp` instead of `Pressed` and `Released`, and no other plugin gets those two. Every `CommandDown` has its `CommandUp` with the same command, whatever has happened to the page since.
+
+    What these lists hold are arrays too. Each begins with a 0:
+
+    | Array   | Fields after the 0                                                            |
+    |---------|-------------------------------------------------------------------------------|
+    | Deck    | serial number, columns, rows, pixels along a key, whether it is connected     |
+    | Page    | deck (empty for every deck), its name for you, its title, list of keys        |
+    | Key     | place, command, what comes next, state to start in, list of states            |
+    | State   | text, text size (0 for the usual), text colour, background, name of a picture |
+    | Picture | name, the bytes of the file                                                   |
+
+    - A key's place counts from 0 at the top left. States count from 1.
+    - The command is any text of yours. PowerDeck only hands it back. Empty, the key tells you nothing.
+    - What comes next is what the deck does by itself: `[0]` nothing, `[1]` the key's next state, `[2, name]` another page of yours, `[3]` the first page that is not a client's.
+    - Colours are such as `#ff8800`. An empty one is white for text, and black behind it.
+    - Pictures are files in any format that PowerDeck reads, animated ones too, up to 20 MB each.
+    - If anything in an offer is wrong, none of it is used, and `Refused` says what it is.
+
 ### Where they meet
 
 At `powerdeck.sock` in `$XDG_RUNTIME_DIR`, which only you can open. To use another place, set `POWERDECK_PLUGINS` for both. For plugins on other machines, that is `tcp://*:5556` for PowerDeck, and `tcp://its-address:5556` for the plugin. With `off`, there are no plugins.
@@ -351,7 +455,7 @@ makes a deck follow a shared view of its layout.
 opens decks as they come, each with its own view.
 
 `Plugins`  
-the router that plugins connect to, if built with it.
+the router that plugins connect to, if built with it. `Message` is what is said, `Sheets` turns what clients send into pages, and `Client` is their side of it.
 
 `Keystrokes`  
 reads, records and sends keys and text.

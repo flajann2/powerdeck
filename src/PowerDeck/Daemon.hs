@@ -5,6 +5,8 @@ module PowerDeck.Daemon
   , serve
   , serveWith
   , Stroke (..)
+  , From (..)
+  , whence
   , carryOut
   ) where
 
@@ -61,10 +63,20 @@ serve = serveWith (\_ _ _ -> pure ())
 data Stroke = Down | Up
   deriving (Eq, Show)
 
--- | 'serve', and passes on every press and release, with the number and title of
--- the page the key was pressed on. One that only wakes the deck does not count. Each press gets its
+-- | Where a key was pressed.
+data From = From
+  { fromPage  :: Int
+  , fromTitle :: T.Text
+  , fromTells :: [(T.Text, T.Text)]   -- ^ Clients the key is for, and what it says to each
+  } deriving (Eq, Show)
+
+whence :: Key -> View -> From
+whence key v = From (page v) (pageTitle (layout v) (page v)) (tells key v)
+
+-- | 'serve', and passes on every press and release, with where the key was when it was
+-- pressed. One that only wakes the deck does not count. Each press gets its
 -- release, even if the deck goes while a key is held.
-serveWith :: (Stroke -> (Int, T.Text) -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serveWith :: (Stroke -> From -> Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
 serveWith passOn tell shared deck = do
   getReady
   held <- newTVarIO M.empty
@@ -78,7 +90,7 @@ serveWith passOn tell shared deck = do
     left <- readIORef pressing
     unless (M.null left) $ sequence_ left >> settled
 
-serving :: ((Int, T.Text) -> Key -> STM ()) -> (Key -> STM ()) -> IORef (M.Map Key (IO ())) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serving :: (From -> Key -> STM ()) -> (Key -> STM ()) -> IORef (M.Map Key (IO ())) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
 serving pressed release pressing tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
@@ -103,7 +115,6 @@ serving pressed release pressing tell shared deck = do
     shine n = setBrightness deck n `catch` \e -> tell (NoBrightness (displayException (e :: HIDError)))
     dimmed v = level v * dimTo (layout v) `div` 100
     light v = if rest v == Awake then level v else dimmed v
-    everyLook v = concatMap (concatMap (map look . M.elems . faces) . M.elems) (pages (layout v))
 
     loop gallery painting renewals = go
       where
@@ -132,7 +143,7 @@ serving pressed release pressing tell shared deck = do
               | otherwise -> do
                   (v', effects) <- atomically $ do
                     before <- (\w -> w { rest = Awake }) <$> readTVar shared
-                    pressed (page before, pageTitle (layout before) (page before)) key
+                    pressed (whence key before) key
                     let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
                   letGo key
@@ -146,12 +157,13 @@ serving pressed release pressing tell shared deck = do
             Just (Right _) -> step' v timer
 
         follow v changedTo = do
-          -- Something else has changed too, so someone is there.
-          let v' = if rest changedTo == Idle && changedTo { rest = rest v } /= v then changedTo { rest = Awake } else changedTo
+          -- Something else has changed too, so someone is there. A program coming or
+          -- going is no one.
+          let v' = if rest changedTo == Idle && changedTo { rest = rest v, around = around v } /= v then changedTo { rest = Awake } else changedTo
           when (v' /= changedTo) $ atomically $ modifyTVar' shared (\w -> if rest w == Idle then w { rest = Awake } else w)
           when (light v' /= light v) $ shine (light v')
           when (page v /= page v') $ tell (NowShowing (page v'))
-          when (layout v /= layout v') $ void (keepOnly gallery (S.fromList (plain : everyLook v')))
+          when (layout v /= layout v' || around v /= around v') $ void (keepOnly gallery (S.fromList (plain : everyLook v')))
           when (shown' v /= shown' v') $
             -- Leave alone what stays the same, so its animation plays on.
             repaint (page v /= page v') v' $ M.differenceWith
@@ -175,7 +187,7 @@ serving pressed release pressing tell shared deck = do
       v' <$ check (v' /= v)
 
     shown' v = M.fromList [ (k, M.findWithDefault plain k there) | k <- imageKeys spec ]
-      where there = looks (current v)
+      where there = looksOn (page v) v
 
     -- On a new page, keys that are not ready go dark rather than show what is no
     -- longer true. On the same page the old picture stays until the new is there.

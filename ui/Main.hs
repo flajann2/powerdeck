@@ -217,7 +217,9 @@ keepSaved path station = go
       go s say
     -- Pages turn with every change of application. Where they were left is saved
     -- along with the next real change, or at the end.
-    unturned = M.map (\l -> l { firstPage = 1 })
+    unturned = M.map (\l -> l { firstPage = 1, pages = M.mapWithKey (still' l) (pages l) })
+    -- Nor is which state a client has its keys in, which may change all the time.
+    still' l n p = if M.member n (pageClients l) then M.map (\b -> b { showing = 1 }) p else p
 
 -- What is on show ---------------------------------------------------------------
 
@@ -342,7 +344,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
     [] -> pure ()
     (_, l, p) : older -> do
       writeIORef history older >> writeIORef lastEdit Nothing
-      alter (\v -> v { layout = l, page = p })
+      alter (restore l p)
   deckChoice <- dropDown []
   on1 deckChoice "notify::selected" $ \_ -> unlessFilling $ do
     s <- scene
@@ -479,6 +481,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
     onFace "background" (\x -> x { look = (look x) { background = c } })
   paperRow <- row 6 [text "Background" >>= \l -> l <$ expandX l, pure paper]
 
+  told <- hint ""
   command <- entry
   with' "Command, such as  fish -c \"translate\"" (c_placeholder command)
   on command "changed" $ getText command >>= \t -> onFace "command" $
@@ -564,7 +567,12 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
     s <- scene
     known <- readTVarIO (views station)
     forM_ (M.lookup (deckNow s) known) $ \v -> do
-      effects <- atomically (stateTVar v ((\(a, b) -> (b, a)) . press (keyNow s)))
+      effects <- atomically $ do
+        from <- whence (keyNow s) <$> readTVar v
+        -- As on the deck, they hear it before anything else happens.
+        unless (null (fromTells from)) $ forM_ [Down, Up] $ \way ->
+          writeTChan (presses station) (Press way (deckNow s) from (keyNow s))
+        stateTVar v ((\(a, b) -> (b, a)) . press (keyNow s))
       -- The focus is here now, so this is where the keys would go.
       let (typing', others) = partition (\case { Perform (PressKeys _) -> True; Perform (TypeText _) -> True; _ -> False }) effects
       mapM_ (carryOut tell) others
@@ -585,7 +593,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
     [ pure keyTitle, pure copyRow, pure faceRow
     , heading' "Picture", pure pictureRow, pure pictureWrong, pure paperRow
     , heading' "Label", pure labelView, pure fontRow, pure placeRow
-    , heading' "When pressed", pure command
+    , heading' "When pressed", pure told, pure command
     , heading' "Send keystrokes", pure strokesRow, pure recordHint, pure exactRow, pure unable
     , heading' "Type text", pure typedView
     , heading' "On the deck", pure leadsRow, pure brighterRow, pure becomesRow
@@ -700,7 +708,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
   tooltip quitButton "Closing the window leaves the deck working. This stops it."
   append deckBox quitButton
 
-  let picturesOf v = S.fromList (plain : [look f | p <- M.elems (pages (layout v)), b <- M.elems p, f <- M.elems (faces b)])
+  let picturesOf v = S.fromList (plain : everyLook v)
 
       -- Draws off the main thread; the textures are made here once it is done.
       reelFor l = M.lookup l <$> readIORef reels >>= \case
@@ -792,7 +800,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
           setClass (cellButton c) "selected" (cellKey c == keyNow s))
         when (differs keyNow || differs (page . viewNow) || differs titles) $
           setLabel keyTitle ("Key " <> T.pack (show (let Key k = keyNow s in k + 1)) <> " on " <> pageTitle l (page v))
-        when (differs (current . viewNow) || differs specNow || differs deckNow) $ do
+        when (differs (current . viewNow) || differs (around . viewNow) || differs specNow || differs deckNow) $ do
           readIORef cells >>= mapM_ (\c -> do
             let f = faceAt (cellKey c) v
             setClass (cellButton c) "unused" (f == emptyFace)
@@ -808,7 +816,7 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
           visible faceChoice (length ns > 1)
           visible fewerFaces (length ns > 1)
         when (differs keyNow || differs (page . viewNow) || differs deckNow || differs titles
-              || differs faceNumbers || differs (\x -> faceAt (keyNow x) (viewNow x))) $ do
+              || differs faceNumbers || differs (around . viewNow) || differs (\x -> faceAt (keyNow x) (viewNow x))) $ do
           let written = label (look face)
               shownLabel = fromMaybe newLabel written
               action pick = listToMaybe [x | Just x <- map pick (actions face)]
@@ -824,6 +832,9 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
           setChoice across (fromEnum (labelAcross shownLabel))
           setColour paper (background (look face))
           put getText setText command (fromMaybe "" (action (\case { Run c -> Just c; _ -> Nothing })))
+          let clientsTold = [who <> (if S.member who (around v) then "" else ", which is not connected") <> ": " <> middle 40 c | Tell who c <- actions face]
+          visible told (not (null clientsTold))
+          setLabel told ("Tells " <> T.intercalate "\n" clientsTold)
           let places = destinations s
               target = action (\case { GoTo n -> Just n; _ -> Nothing })
           setChoices leadsTo (map snd places)
@@ -866,14 +877,14 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
           ms <- floor . (* 1000) <$> getMonotonicTime
           readIORef cells >>= mapM_ (\c -> do
             let f = faceAt (cellKey c) (viewNow s)
-            reel <- if f == emptyFace then pure Nothing else reelFor (look f)
+            reel <- if f == emptyFace then pure Nothing else reelFor (lookOn (page (viewNow s)) (viewNow s) f)
             let next = maybe nullPtr (celAt ms) reel
             now <- readIORef (cellShows c)
             -- Until a new look is ready the old one stays, so nothing flickers.
             when (next /= now && (isJust reel || f == emptyFace)) $ do
               setPaintable (cellPicture c) next
               writeIORef (cellShows c) next)
-          problem <- maybe Nothing wrong . M.lookup (look (faceAt (keyNow s) (viewNow s))) <$> readIORef reels
+          problem <- maybe Nothing wrong . M.lookup (lookOn (page (viewNow s)) (viewNow s) (faceAt (keyNow s) (viewNow s))) <$> readIORef reels
           visible pictureWrong (isJust problem)
           forM_ problem (setLabel pictureWrong . T.pack)
           pure True
@@ -954,7 +965,8 @@ review window file bundle goAhead = do
     listing = T.intercalate "\n\n" (filter (not . T.null)
       [ part "COMMANDS THAT ARE RUN" [(d, c) | d <- things, Run c <- [doingWhat d]]
       , part "TEXT THAT IS TYPED" [(d, c) | d <- things, TypeText c <- [doingWhat d]]
-      , part "KEYS THAT ARE PRESSED" [(d, c) | d <- things, PressKeys c <- [doingWhat d]] ])
+      , part "KEYS THAT ARE PRESSED" [(d, c) | d <- things, PressKeys c <- [doingWhat d]]
+      , part "COMMANDS FOR CONNECTED PROGRAMS" [(d, who <> ": " <> c) | d <- things, Tell who c <- [doingWhat d]] ])
     part title ds | null ds = ""
                   | otherwise = T.intercalate "\n" ((title <> " (" <> T.pack (show (length ds)) <> ")") : concatMap one ds)
     one (d, c) = [ "", (if M.size (bundlePages bundle) > 1 then "Deck " <> plainly (T.pack (doingDeck d)) <> ", " else "")
@@ -1006,13 +1018,13 @@ properly s a = M.findWithDefault a a (properNow s)
 setAction :: (Action -> Bool) -> Maybe Action -> Face -> Face
 setAction kind new f = f { actions = sorted (maybe id (:) new (filter (not . kind) (actions f))) }
   where
-    sorted as = [a | n <- [0 .. 5 :: Int], a <- as, order a == n]
-    order = \case { Run _ -> 0; PressKeys _ -> 1; TypeText _ -> 2; Brighten _ -> 3; GoTo _ -> 4; ShowFace _ -> 5 }
+    sorted as = [a | n <- [0 .. 6 :: Int], a <- as, order a == n]
+    order = \case { Run _ -> 0; PressKeys _ -> 1; TypeText _ -> 2; Brighten _ -> 3; GoTo _ -> 4; ShowFace _ -> 5; Tell _ _ -> 6 }
 
 describe :: Key -> Face -> Text
 describe (Key k) f = T.intercalate "\n" $ ("Key " <> T.pack (show (k + 1))) :
   [T.unwords (T.lines (labelText l)) | Just l <- [label (look f)]] ++
-  concat [case a of { Run c -> [c]; PressKeys ks -> [ks]; TypeText t -> [T.unwords (T.lines (middle 40 t))]; _ -> [] } | a <- actions f]
+  concat [case a of { Run c -> [c]; PressKeys ks -> [ks]; TypeText t -> [T.unwords (T.lines (middle 40 t))]; Tell who c -> ["For " <> who <> ": " <> middle 40 c]; _ -> [] } | a <- actions f]
 
 middle :: Int -> Text -> Text
 middle n t | T.length t <= n = t

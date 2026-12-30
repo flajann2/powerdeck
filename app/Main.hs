@@ -160,7 +160,8 @@ summary (Face l as) = intercalate " | " (concat
       TypeText _  -> "types text"
       Brighten n  -> "brightness " <> (if n > 0 then "+" else "") <> show n
       GoTo n      -> "goes to page " <> show n
-      ShowFace n  -> "switches to state " <> show n) as ])
+      ShowFace n  -> "switches to state " <> show n
+      Tell who c  -> "tells " <> T.unpack who <> " " <> show (T.unpack c)) as ])
 
 -- | A picture of a whole page, first frames only.
 savePage :: Spec -> FilePath -> Page -> IO ()

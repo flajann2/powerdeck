@@ -1,5 +1,19 @@
 * Changelog for PowerDeck
 
+** Not yet released
+   + Other programs can bring pages of their own, over ZeroMQ, with keys, states and pictures.
+     Their keys tell them when they are pressed and released. While such a program is away its
+     keys are grey, and they come back to life with it, without being sent again. The
+     README has the protocol, and there is a module for clients, =PowerDeck.Plugins.Client=,
+     and an example in Python
+   + With such a program connected, it hears of a press in about a millisecond, not up to ten
+   + The window says what a key tells another program, and Try It tells it
+   + Undo leaves alone what such programs have sent since
+   + Dark labels have a white edge, not a black one that smudged them
+   + The library: =serveWith= and =Press= have a new type, =From=, for where a key was. =Look=,
+     =Layout= and =View= have new fields, =faded=, =pageClients= and =around=, and =Action= has
+     =Tell=
+
 ** 0.1.6.0
    + Import can add pages to those you have, instead of replacing them. They come after yours,
      and what leads from one of them to another still does

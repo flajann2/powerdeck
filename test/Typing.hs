@@ -67,7 +67,7 @@ typed = send (\why -> hPutStrLn stderr ("could not type: " <> why))
 
 -- | Two pages, the first with these keys, and moving pictures on them.
 pageOf :: [(Int, [Action])] -> Layout
-pageOf ks = Layout (M.fromList [(1, M.fromList [(Key k, button as) | (k, as) <- ks]), (2, M.empty)]) M.empty 1 80 Nothing 10 M.empty
+pageOf ks = Layout (M.fromList [(1, M.fromList [(Key k, button as) | (k, as) <- ks]), (2, M.empty)]) M.empty 1 80 Nothing 10 M.empty M.empty
   where button as = Button 1 (M.singleton 1 (Face (plain { icon = Just "test/fixtures/moving.gif" }) as))
 
 -- | Runs a deck with this on it, and gives a way to hold down one key, or none.

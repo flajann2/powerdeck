@@ -93,11 +93,13 @@ int pd_text(const char *text, const char *font, int pixels,
   int w, h;
   pango_layout_get_pixel_size(layout, &w, &h);
   cairo_move_to(cr, (side - w) * (across + 1) / 2.0, (side - h) * down / 4.0);
-  /* A black edge keeps the label readable over any picture. */
+  /* An edge keeps the label readable over any picture. */
   cairo_save(cr);
   cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
   cairo_set_line_width(cr, edge);
   pango_cairo_layout_path(cr, layout);
+  /* Black, or white around dark letters. */
+  if (77 * rgb[0] + 150 * rgb[1] + 29 * rgb[2] < 80 * 256) cairo_set_source_rgb(cr, 1, 1, 1);
   cairo_stroke(cr);
   cairo_restore(cr);
   cairo_set_source_rgb(cr, rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0);

@@ -78,7 +78,8 @@ merge (Just before) after (Just ours) = Layout
   , pageNames = M.restrictKeys (pageNames ours) numbers
   , pageApps = M.restrictKeys (pageApps ours) numbers
   , firstPage = pick firstPage, brightnessLevel = pick brightnessLevel
-  , dimAfter = pick dimAfter, dimTo = pick dimTo }
+  , dimAfter = pick dimAfter, dimTo = pick dimTo
+  , pageClients = M.restrictKeys (pageClients ours) numbers }
   where
     pick :: Eq a => (Layout -> a) -> a
     pick f = if f after == f before then f ours else f after
@@ -91,7 +92,7 @@ merge _ after _ = after
 -- | Brings the old program's file up to date, if there is one. Says something
 -- only when there is something the user should know.
 reflect :: Settings -> IO (Maybe String)
-reflect ours = do
+reflect everything = do
   path <- defaultSettings
   readIfThere path >>= \case
     Nothing  -> pure Nothing
@@ -115,6 +116,8 @@ reflect ours = do
                        <> path <> ".conflict")
             else Nothing
   where
+    -- It could not do anything with the pages of clients.
+    ours = M.map withoutClients everything
     -- It knows fonts only as files.
     fontFiles = M.fromList <$> sequence
       [ (,) f . fromMaybe "" <$> fontFile f

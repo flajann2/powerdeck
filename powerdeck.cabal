@@ -31,6 +31,7 @@ extra-source-files: test/fixtures/*.txt
                     packaging/powerdeck.service
                     install.sh
                     ui/tray.h
+                    examples/client.py
                     examples/plugin.py
 
 source-repository head
@@ -116,8 +117,10 @@ library
     pkgconfig-depends: hidapi-libusb
   if flag(plugins)
     cpp-options:     -DPLUGINS
-    exposed-modules: PowerDeck.Plugins.Message
+    exposed-modules: PowerDeck.Plugins.Client
+                     PowerDeck.Plugins.Message
                      PowerDeck.Plugins.Router
+                     PowerDeck.Plugins.Sheets
     build-depends:   postillon >=0.2 && <0.3, serialise >=0.2 && <0.3
 
 executable powerdeck

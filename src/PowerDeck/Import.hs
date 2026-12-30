@@ -85,7 +85,7 @@ deck button = withObject "deck" $ \o -> do
     , brightnessLevel = level'
     , dimAfter = if after > 0 then Just after else Nothing
     , dimTo = dim
-    , pageApps = M.empty
+    , pageApps = M.empty, pageClients = M.empty
     }
 
 single, multi :: Value -> Parser Button
@@ -132,7 +132,7 @@ face = withObject "button state" $ \o -> do
                 "top" -> Top; "middle-top" -> MiddleTop; "middle" -> Middle
                 "middle-bottom" -> MiddleBottom; _ -> Bottom
             }
-        , background = fromMaybe (PixelRGB8 0 0 0) (parseColour under)
+        , background = fromMaybe (PixelRGB8 0 0 0) (parseColour under), faded = False
         }
     , actions = concat
         [ [Run command     | not (T.null (T.strip command))]

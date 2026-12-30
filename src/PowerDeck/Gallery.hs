@@ -52,17 +52,21 @@ newGallery scale' side' finish' = do
 -- | The button as it should look, under way if it is not there yet.
 art :: Gallery a -> Look -> IO (Async a)
 art g l = once (finished g) l $ do
-  let bare = l { label = Nothing }
+  let bare = unadorned l
   film <- wait =<< once (unlettered g) bare (inTurn (drawn g bare))
   case film of
     Right f  -> finish g Nothing =<< letter (scale g) (side g) l f
     Left why -> do
-      let plainly = (withoutPicture l) { label = Nothing }
+      let plainly = unadorned (withoutPicture l)
       red <- either (const black) id <$> drawLookAt (scale g) (side g) plainly
       finish g (Just why) =<< letter (scale g) (side g) l red
   where
     inTurn = bracket_ (waitQSem (places g)) (signalQSem (places g))
     black = still (generateImage (\_ _ -> PixelRGB8 0 0 0) (scale g * side g) (scale g * side g))
+
+-- | What the picture is read and scaled for. The rest is added after.
+unadorned :: Look -> Look
+unadorned l = l { label = Nothing, faded = False }
 
 -- | A picture by itself, from the last time if it was drawn before.
 drawn :: Gallery a -> Look -> IO (Either String Film)
@@ -100,7 +104,7 @@ ready a = (>>= either (const Nothing) Just) <$> poll a
 keepOnly :: Gallery a -> Set Look -> IO [a]
 keepOnly g wanted = do
   atomically $ modifyTVar' (stamps g) (`M.restrictKeys` S.fromList [f | Just f <- map icon (S.toList wanted)])
-  _ <- forget (unlettered g) (`S.notMember` S.map (\l -> l { label = Nothing }) wanted)
+  _ <- forget (unlettered g) (`S.notMember` S.map unadorned wanted)
   forget (finished g) (`S.notMember` wanted)
 
 -- | Forgets what was drawn from files that have changed since, and says which

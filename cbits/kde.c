@@ -116,7 +116,8 @@ typedef struct {
   char *given, *taken;      /* the last keymap we were told, and the one in use */
   struct xkb_keymap *keymap;
   struct xkb_state *state;  /* of our own keyboard */
-  unsigned char held[256];  /* by us, by code */
+  unsigned char held[256];  /* by us, by code: how many times */
+  struct { xkb_keycode_t holds[2]; int other; } with[256]; /* what they took */
 } Typist;
 
 static void got_keymap(void *data, struct wl_keyboard *k, uint32_t format,
@@ -193,12 +194,16 @@ static void tell_modifiers(Typist *t, xkb_mod_mask_t more, xkb_layout_index_t la
                    xkb_state_serialize_mods(t->state, XKB_STATE_MODS_LOCKED), layout);
 }
 
+/* Two keys of the deck may hold the same one. It is down until both let go. */
 static void press(Typist *t, xkb_keycode_t code, int down) {
+  if (code < sizeof t->held) {
+    if (!down && t->held[code] == 0) return;
+    if (down ? t->held[code]++ > 0 : --t->held[code] > 0) return;
+  }
   if (t->fake) {
     wl_proxy_marshal(t->fake, KEYBOARD_KEY, code - 8, (uint32_t)(down != 0));
     return;
   }
-  if (code < sizeof t->held) t->held[code] = down != 0;
   wl_proxy_marshal(t->board, BOARD_KEY, now(), code - 8, (uint32_t)(down != 0));
   if (xkb_state_update_key(t->state, code, down ? XKB_KEY_DOWN : XKB_KEY_UP) & XKB_STATE_MODS_EFFECTIVE)
     tell_modifiers(t, 0, 0);
@@ -207,8 +212,8 @@ static void press(Typist *t, xkb_keycode_t code, int down) {
 void pd_typist_free(Typist *t) {
   if (t == NULL) return;
   if (t->display) {
-    if (t->board && t->state)
-      for (unsigned c = 8; c < sizeof t->held; c++) if (t->held[c]) press(t, c, 0);
+    for (unsigned c = 8; c < sizeof t->held; c++)
+      if (t->held[c]) t->held[c] = 1, press(t, c, 0);
     /* Everything asked for has to arrive before we go. */
     wl_display_roundtrip(t->display);
     wl_display_disconnect(t->display);
@@ -327,6 +332,8 @@ static xkb_keycode_t find(struct xkb_keymap *m, xkb_keysym_t want,
    no use any more. */
 int pd_typist_ready(Typist *t) {
   if (wl_display_roundtrip(t->display) < 0) return 0;
+  /* What is down has to come up where it went down. */
+  for (unsigned c = 0; c < sizeof t->held; c++) if (t->held[c]) return 1;
   return !take_keymap(t) || t->fake || plug_in(t);
 }
 
@@ -349,12 +356,21 @@ int pd_typist_key(Typist *t, uint32_t symbol, int down) {
     xkb_keycode_t code = find(t->keymap, symbol, &with, &layout);
     /* KWin does not say which layout is in use, nor take one. */
     if (code == 0 || (t->fake && layout != 0)) return 1;
+    if (!down) {
+      press(t, code, 0);
+      if (code < sizeof t->held && t->held[code] == 0) {
+        for (int i = 1; i >= 0; i--) if (t->with[code].holds[i]) press(t, t->with[code].holds[i], 0);
+        if (t->with[code].other) tell_modifiers(t, 0, 0);
+        memset(&t->with[code], 0, sizeof t->with[code]);
+      }
+      return wl_display_roundtrip(t->display) < 0 ? 2 : 0;
+    }
     if (t->state) with &= ~xkb_state_serialize_mods(t->state, XKB_STATE_MODS_EFFECTIVE);
-    /* What it takes to get at the symbol is held only while it goes down. */
+    /* What it takes to get at the symbol is held as long, so that it repeats. */
     static const struct { const char *mod; xkb_keysym_t key; } needs[] = {
         {XKB_MOD_NAME_SHIFT, XKB_KEY_Shift_L}, {"Mod5", XKB_KEY_ISO_Level3_Shift}};
     xkb_keycode_t holds[2] = {0, 0};
-    for (int i = 0; i < 2 && down; i++) {
+    for (int i = 0; i < 2; i++) {
       xkb_mod_index_t m = xkb_keymap_mod_get_index(t->keymap, needs[i].mod);
       if (m == XKB_MOD_INVALID || !(with & (1u << m))) continue;
       xkb_mod_mask_t ignored;
@@ -366,13 +382,19 @@ int pd_typist_key(Typist *t, uint32_t symbol, int down) {
       }
       with &= ~(1u << m);
     }
-    if (down && with != 0 && t->fake) return 1;
+    if (with != 0 && t->fake) return 1;
     for (int i = 0; i < 2; i++) if (holds[i]) press(t, holds[i], 1);
-    int other = down && t->board && (with != 0 || layout != 0);
+    int other = t->board && (with != 0 || layout != 0);
     if (other) tell_modifiers(t, with, layout);
-    press(t, code, down);
-    if (other) tell_modifiers(t, 0, 0);
-    for (int i = 1; i >= 0; i--) if (holds[i]) press(t, holds[i], 0);
+    int again = code < sizeof t->held && t->held[code] > 0;
+    press(t, code, 1);
+    if (code < sizeof t->held && !again) {
+      memcpy(t->with[code].holds, holds, sizeof holds);
+      t->with[code].other = other;
+    } else {
+      for (int i = 1; i >= 0; i--) if (holds[i]) press(t, holds[i], 0);
+      if (other) tell_modifiers(t, 0, 0);
+    }
   }
   return wl_display_roundtrip(t->display) < 0 ? 2 : 0;
 }

@@ -20,6 +20,8 @@ module PowerDeck.Keystrokes
     -- * Sending them
   , Typing (..)
   , send
+  , hold
+  , settled
   , getReady
     -- ** With which program
   , Tool (..)
@@ -37,6 +39,7 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Word (Word32)
+import GHC.Clock (getMonotonicTime)
 import System.Directory (doesFileExist)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -269,10 +272,59 @@ queue = unsafePerformIO (newMVar () >>= newMVar)
 
 -- | Returns at once. What is asked for first is typed first.
 send :: (String -> IO ()) -> Typing -> IO ()
-send complain typing = do
+send complain = inTurn . type' complain
+
+inTurn :: IO () -> IO ()
+inTurn act = do
   mine <- newEmptyMVar
   before <- swapMVar queue mine
-  void $ forkIO $ (takeMVar before >> type' complain typing) `finally` putMVar mine ()
+  void $ forkIO $ (takeMVar before >> act) `finally` putMVar mine ()
+
+-- | Presses keys, as 'send' does, but they stay down until what this returns is
+-- run, for the application to repeat them or whatever it does. That goes for
+-- keys that are pressed together. Several one after the other are sent at once.
+hold :: (String -> IO ()) -> Text -> IO (IO ())
+hold complain keys = case parseKeys keys of
+  Right [g] | null [() | Pause _ <- g] -> do
+    letGo <- newEmptyMVar
+    inTurn $ (pressDown complain keys g >>= putMVar letGo)
+      `catch` \e -> putMVar letGo (pure ()) >> complain (show (e :: SomeException))
+    pure (inTurn (join (takeMVar letGo)))
+  _ -> pure () <$ send complain (Keys keys)
+
+-- | Waits until everything so far has been typed, but not for ever.
+settled :: IO ()
+settled = do
+  done <- newEmptyMVar
+  inTurn (putMVar done ())
+  void (timeout 1000000 (takeMVar done))
+
+-- | Returns what lets them go again.
+pressDown :: (String -> IO ()) -> Text -> [Part] -> IO (IO ())
+pressDown complain keys g = do
+  session <- sessionHere
+  case session of
+    Just Wayland -> withTypist $ \case
+      Just typist -> ableTo typist [downs] >>= \case
+        True -> onWayland typist [downs] >>= \case
+          Just why -> pure () <$ complain why
+          Nothing -> later $ withTypist (maybe (pure ()) (\t -> onWayland t [ups] >>= mapM_ complain))
+        False -> asBefore
+      Nothing -> asBefore
+    Just X11 -> do
+      runTool complain 20 Xdotool [(concatMap (argument Xdotool False) downs, "")]
+      later $ runTool complain 20 Xdotool [(concatMap (argument Xdotool False) ups, "")]
+    _ -> asBefore
+  where
+    downs = map Down g
+    ups = map Up (reverse g)
+    -- Wtype lets go of everything when it ends.
+    asBefore = pure () <$ type' complain (Keys keys)
+    -- An application has to have the time to notice.
+    later act = getMonotonicTime >>= \began -> pure $ do
+      now <- getMonotonicTime
+      threadDelay (max 0 (ceiling ((began + 0.03 - now) * 1000000)))
+      act
 
 -- | Makes what takes a while before the first key, so that this one is as quick
 -- as the rest.
@@ -280,32 +332,46 @@ getReady :: IO ()
 getReady = lookupEnv "WAYLAND_DISPLAY" >>= \d -> unless (maybe True null d) $
   void $ forkIO $ withTypist (const (pure ()))
 
-type' :: (String -> IO ()) -> Typing -> IO ()
-type' complain typing = do
+data Session = Wayland | X11
+
+sessionHere :: IO (Maybe Session)
+sessionHere = do
   wayland <- there "WAYLAND_DISPLAY"
   x11 <- there "DISPLAY"
-  if wayland then withTypist $ \case
-      Just typist -> case steps typing of
-        Left why -> complain why
-        Right groups -> do
-          able <- and <$> mapM (canType typist <=< symbolOf) [s | s <- concat groups, isDown s, not (isPlace s)]
-          if able then onWayland typist groups >>= mapM_ complain else with Wtype
-      Nothing  -> with Wtype
-    else if x11 then with Xdotool
-    else complain "there is no desktop to type on"
-  where
-    there v = maybe False (not . null) <$> lookupEnv v
-    with tool = case commands tool typing of
-      Left why -> complain why
-      Right calls -> go tool calls
-    go _ [] = pure ()
-    go tool ((args, input) : rest) = run tool args input >>= maybe (go tool rest) complain
+  pure (if wayland then Just Wayland else if x11 then Just X11 else Nothing)
+  where there v = maybe False (not . null) <$> lookupEnv v
 
-    run tool args input = do
+type' :: (String -> IO ()) -> Typing -> IO ()
+type' complain typing = sessionHere >>= \case
+  Just Wayland -> withTypist $ \case
+    Just typist -> case steps typing of
+      Left why -> complain why
+      Right groups -> ableTo typist groups >>= \able ->
+        if able then onWayland typist groups >>= mapM_ complain else with Wtype
+    Nothing -> with Wtype
+  Just X11 -> with Xdotool
+  Nothing -> complain "there is no desktop to type on"
+  where
+    with tool = either complain (runTool complain patience tool) (commands tool typing)
+    patience = case typing of
+      Keys k -> 20 + sum [ms | Right groups <- [parseKeys k], Pause ms <- concat groups] `div` 1000
+      Words t -> 20 + T.length t `div` 20
+
+-- | Whether there is a key for all of it.
+ableTo :: Typist -> [[Step]] -> IO Bool
+ableTo typist groups = and <$> mapM (canType typist <=< symbolOf) [s | s <- concat groups, isDown s, not (isPlace s)]
+
+-- | Calls it once for each of these, for so many seconds at most.
+runTool :: (String -> IO ()) -> Int -> Tool -> [([String], Text)] -> IO ()
+runTool complain patience tool = go
+  where
+    go [] = pure ()
+    go ((args, input) : rest) = run args input >>= maybe (go rest) complain
+    program = case tool of { Wtype -> "wtype"; Xdotool -> "xdotool" }
+    run args input = do
       sandboxed <- doesFileExist "/.flatpak-info"
-      let program = case tool of { Wtype -> "wtype"; Xdotool -> "xdotool" }
-          ws = forHost sandboxed (program : args)
-      try (timeout (patience * 1000000) (feed (head' ws) (drop 1 ws) input)) >>= \case
+      let ws = forHost sandboxed (program : args)
+      try (timeout (patience * 1000000) (feed (concat (take 1 ws)) (drop 1 ws) input)) >>= \case
         Left e -> pure . Just $ if sandboxed || not (missing e) then show (e :: IOException) else
           "this needs " <> program <> ", which is not installed"
         Right Nothing -> pure (Just (program <> " did not finish"))
@@ -318,11 +384,7 @@ type' complain typing = do
           | code /= ExitSuccess || not (all isSpace said) ->
               pure (Just (program <> " says: " <> intercalate "; " (lines said)))
           | otherwise -> pure Nothing
-    head' = concat . take 1
     missing e = "does not exist" `T.isInfixOf` T.pack (show e)
-    patience = case typing of
-      Keys k -> 20 + sum [ms | Right groups <- [parseKeys k], Pause ms <- concat groups] `div` 1000
-      Words t -> 20 + T.length t `div` 20
 
 -- | Text goes in by a pipe, so that no one can read it off the process list.
 feed :: FilePath -> [String] -> Text -> IO (ExitCode, String)
@@ -405,24 +467,32 @@ commands tool = \case
     when (tool == Wtype && any isPlace (concat groups)) $
       Left "this desktop does not let PowerDeck press exact keys. Record them again without that"
     -- A program takes only so many arguments, and a recording can be long.
-    Right [ (concat gs, "") | gs <- chunks 200 (map (\g -> concatMap (argument (lone g)) g) groups) ]
+    Right [ (concat gs, "") | gs <- chunks 200 (map (\g -> concatMap (argument tool (lone g)) g) groups) ]
   where
     -- By themselves, modifiers are keys like any other.
     lone g = null [() | Down p <- g, isKey p]
     isKey = \case { Tap _ -> True; Exactly _ -> True; _ -> False }
-    argument alone' step = case tool of
-      Xdotool -> case step of
-        Down p -> ["keydown", name p]
-        Up p   -> ["keyup", name p]
-        Wait ms -> ["sleep", printf "%.3f" (fromIntegral ms / 1000 :: Double)]
-        Letter _ -> []
-      Wtype -> case step of
-        Down (Hold m) | not alone' -> ["-M", wtypeName m]
-        Up (Hold m)   | not alone' -> ["-m", wtypeName m]
-        Down p -> ["-P", exactly (name p)]
-        Up p   -> ["-p", exactly (name p)]
-        Wait ms -> ["-s", show ms]
-        Letter _ -> []
+    chunks n xs = case splitAt n xs of
+      ([], _) -> []
+      (a, b)  -> a : chunks n b
+
+-- | What to call it with for one step. Modifiers by themselves are keys to wtype,
+-- which has another way to hold them with others.
+argument :: Tool -> Bool -> Step -> [String]
+argument tool alone' step = case tool of
+  Xdotool -> case step of
+    Down p -> ["keydown", name p]
+    Up p   -> ["keyup", name p]
+    Wait ms -> ["sleep", printf "%.3f" (fromIntegral ms / 1000 :: Double)]
+    Letter _ -> []
+  Wtype -> case step of
+    Down (Hold m) | not alone' -> ["-M", wtypeName m]
+    Up (Hold m)   | not alone' -> ["-m", wtypeName m]
+    Down p -> ["-P", exactly (name p)]
+    Up p   -> ["-p", exactly (name p)]
+    Wait ms -> ["-s", show ms]
+    Letter _ -> []
+  where
     name = \case
       Tap k -> k
       Hold m -> modifierSym m
@@ -434,6 +504,3 @@ commands tool = \case
       [c] | isAsciiUpper c -> printf "U%04X" (ord c)
       k -> k
     wtypeName = \case { Ctrl -> "ctrl"; Alt -> "alt"; AltGr -> "altgr"; Shift -> "shift"; Super -> "logo" }
-    chunks n xs = case splitAt n xs of
-      ([], _) -> []
-      (a, b)  -> a : chunks n b

@@ -173,6 +173,8 @@ Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui
 | `super`                | a modifier pressed by itself                             |
 | `key_q`                | the key where a US keyboard has its Q, whatever is on it |
 
+Keys stay down for as long as you hold the key on the deck, so they repeat as on a keyboard. That goes for one key, or several held together. Those that come one after the other are sent once.
+
 "Type text" is for whole phrases. It is typed as it is, line breaks included. It is also saved as it is, readable, so it is no place for a password.
 
 While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If it does not, write those by hand.

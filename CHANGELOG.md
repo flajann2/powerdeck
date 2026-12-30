@@ -8,6 +8,7 @@
 - Dim the deck, or wake it, from the icon in the status bar
 - Keystrokes can be keys only some keyboards have, by streamdeck-ui's names for them, such as `calc`, `mail`, `undo` and `102nd`
 - Keystrokes work in games. On Hyprland and Sway PowerDeck now presses the keys itself, with the codes a keyboard has for them. With wtype, the first came out as Escape there. It is only needed for characters that your keyboard layouts do not have
+- Keys stay down for as long as the one on the deck is held, so they repeat
 - A switch to record exact keys, by their place on the keyboard, such as `key_q`
 - Keystrokes arrive sooner: on those desktops, within a few milliseconds of the press
 - Tests for typing, and for how long it takes. `make test LATENCY=0` leaves out the latter

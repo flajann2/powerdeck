@@ -13,6 +13,7 @@ import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
+import Data.IORef
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as S
@@ -67,15 +68,18 @@ serveWith :: (Stroke -> (Int, T.Text) -> Key -> STM ()) -> (Notice -> IO ()) -> 
 serveWith passOn tell shared deck = do
   getReady
   held <- newTVarIO M.empty
+  pressing <- newIORef M.empty   -- what lets go of the keys that a key of the deck holds
   let release key = readTVar held >>= \h -> forM_ (M.lookup key h) $ \from -> do
         writeTVar held (M.delete key h)
         passOn Up from key
       pressed from key = release key >> modifyTVar' held (M.insert key from) >> passOn Down from key
-  serving pressed release tell shared deck
-    `finally` atomically (readTVar held >>= mapM_ release . M.keys)
+  serving pressed release pressing tell shared deck `finally` do
+    atomically (readTVar held >>= mapM_ release . M.keys)
+    left <- readIORef pressing
+    unless (M.null left) $ sequence_ left >> settled
 
-serving :: ((Int, T.Text) -> Key -> STM ()) -> (Key -> STM ()) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
-serving pressed release tell shared deck = do
+serving :: ((Int, T.Text) -> Key -> STM ()) -> (Key -> STM ()) -> IORef (M.Map Key (IO ())) -> (Notice -> IO ()) -> TVar View -> Deck -> IO a
+serving pressed release pressing tell shared deck = do
   gallery <- newGallery 1 (fromMaybe 72 (keyPixels spec)) $ \wrong film -> do
     mapM_ (tell . BadPicture) wrong
     traverseFrames (evaluate . toNative spec) film
@@ -131,9 +135,14 @@ serving pressed release tell shared deck = do
                     pressed (page before, pageTitle (layout before) (page before)) key
                     let (v', effects) = press key before
                     (v', effects) <$ writeTVar shared v'
-                  mapM_ (carryOut tell) effects
+                  letGo key
+                  forM_ effects $ \case
+                    Perform (PressKeys k) -> do
+                      up <- hold (tell . CouldNotType) k
+                      modifyIORef' pressing (M.insertWith (flip (>>)) key up)
+                    effect -> carryOut tell effect
                   follow v v'
-            Just (Right (KeyUp key)) -> atomically (release key) >> step' v timer
+            Just (Right (KeyUp key)) -> letGo key >> atomically (release key) >> step' v timer
             Just (Right _) -> step' v timer
 
         follow v changedTo = do
@@ -156,6 +165,11 @@ serving pressed release tell shared deck = do
           let undone = case done of { Just (Right ()) -> these; _ -> shown' v }
           atomically . writeTVar painting =<< async (paint gallery anew undone)
 
+    letGo key = do
+      up <- M.lookup key <$> readIORef pressing
+      modifyIORef' pressing (M.delete key)
+      sequence_ up
+
     changed v = do
       v' <- readTVar shared
       v' <$ check (v' /= v)
@@ -171,7 +185,8 @@ serving pressed release tell shared deck = do
       when (anew && isNothing done) $ clearKey deck key
       wait picture >>= setKey deck key
 
--- | Does what a press asks for beyond changing the view.
+-- | Does what a press asks for beyond changing the view. Keys are pressed and let
+-- go at once.
 carryOut :: (Notice -> IO ()) -> Effect -> IO ()
 carryOut tell = \case
   Perform (Run c) -> launch (T.unpack c) >>= \case

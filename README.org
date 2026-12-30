@@ -39,7 +39,9 @@
      things such as pipes, use =sh -c '…'= or =fish -c "…"=.
    + *Keystrokes and text*: a key presses keys, one or a whole series, or types text,
      in whichever application has the focus. The characters are right on any keyboard
-     layout.
+     layout. Hold the key, and it repeats as on a keyboard.
+   + *Made for games too*: they get the key codes that a keyboard sends, within a few
+     milliseconds, and see a key held for as long as you hold it. See "Games" below.
    + *A page for each application*: it comes forward when that application gets the
      focus, and makes way again when it loses it. See "Keystrokes, and pages for
      applications" below.
@@ -52,7 +54,7 @@
      and every state: Ctrl+C and Ctrl+V, or the buttons beside the deck. Pasting
      replaces what was there, and Undo brings it back.
    + Drag a key onto another to swap them. Drop a picture file on a key.
-   + *Record* keystrokes by pressing them.
+   + *Record* keystrokes by pressing them, or the exact keys, for games.
    + Choose the application a page belongs to from those you have open, on every
      workspace.
    + *Import and Export* all pages, with their pictures if you like, in the Deck menu. You
@@ -120,7 +122,7 @@
    the first two =wtype= is for typing what is not on your keyboard layout. X11 does need more.
 
    #+begin_src fish
-   aura -S wtype                 # Hyprland, Sway
+   aura -S wtype                 # Hyprland, Sway: for characters you have no key for
    aura -S xdotool xorg-xprop    # X11
    #+end_src
 
@@ -185,6 +187,7 @@
    make pages                    # every page, as text
    make pages ARGS="--pictures ~/pages"
    make doctor                   # when the deck does not respond
+   make test                     # the tests; LATENCY=0 leaves out timing key presses
    #+end_src
 
    =make help= lists the rest. In the terminal alone, =powerdeck run= puts your pages
@@ -222,7 +225,13 @@
 
 *** Games
    Most games go by which key is pressed, not by what is on it. PowerDeck presses the same
-   key that your keyboard has for it, so recording as usual will do for most.
+   key that your keyboard has for it, so recording as usual will do for most. It has been
+   tried with Path of Exile 2, on Hyprland.
+
+   Hold a key on the deck, and the game sees it held. You can hold several at once, such as
+   one skill while you press another. If the deck is unplugged meanwhile, they are let go.
+
+   Give the game a page of its own, as below, and it is there when the game starts.
 
    If you use several keyboard layouts, switch on "Record exact keys, for games", under
    the keystrokes. Then it writes down the place of each key, such as =key_q=, and always
@@ -263,8 +272,8 @@
    characters that your keyboard layouts do not have. The =.deb= and =.rpm= normally bring
    them along. None of it needs a udev rule or special rights.
 
-   + Unless you record exact keys, they are sent by what they give, not by where they are, so it does not matter which
-     keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there
+   + Unless you record exact keys, they are sent by what they give, not by where they are,
+     so it does not matter which keyboard layout you have switched to. An older KDE, such as 5.27, is the exception: there
      it is always the first layout, and what that lacks cannot be typed.
    + KDE may let only an installed PowerDeck do this, because it goes by the launcher
      entry. The window does it there, =powerdeck run= may not.
@@ -402,7 +411,8 @@
    - =Plugins= :: the router that plugins connect to, if built with it.
    - =Keystrokes= :: reads, records and sends keys and text.
    - =Focus= :: says which application has the focus, on each desktop.
-   - =KDE= :: does both in KDE's Wayland session, with =cbits/kde.c=.
+   - =KDE= :: presses keys in Wayland sessions, KDE's or not, and says what has the focus in
+     KDE's. With =cbits/kde.c=.
    - =Settings= :: PowerDeck's own file, readable JSON.
    - =Bundle= :: pages with their pictures in one file, and what they can do.
    - =Zip= :: the little of the zip format that takes.

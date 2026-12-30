@@ -26,7 +26,8 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Pages**, as many as you like, each with a name, and keys that lead to them.
 - **States**: a key can have several, each with its own look and actions, such as a microphone switch that turns red. "Switch to" says which comes next.
 - **Commands**: a key runs any program, and leaves it running on its own. For shell things such as pipes, use `sh -c '…'` or `fish -c "…"`.
-- **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus. The characters are right on any keyboard layout.
+- **Keystrokes and text**: a key presses keys, one or a whole series, or types text, in whichever application has the focus. The characters are right on any keyboard layout. Hold the key, and it repeats as on a keyboard.
+- **Made for games too**: they get the key codes that a keyboard sends, within a few milliseconds, and see a key held for as long as you hold it. See "Games" below.
 - **A page for each application**: it comes forward when that application gets the focus, and makes way again when it loses it. See "Keystrokes, and pages for applications" below.
 - **Brightness** from a key or the window, and dimming when you are away, or at once from the icon in the status bar. A key press wakes the deck.
 
@@ -35,7 +36,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - Shows the deck as it is, animations included. Turn a page on either and the other follows. Changes appear on the deck as you type.
 - **Copy and paste keys**, to any page or deck, with their picture, label, actions and every state: Ctrl+C and Ctrl+V, or the buttons beside the deck. Pasting replaces what was there, and Undo brings it back.
 - Drag a key onto another to swap them. Drop a picture file on a key.
-- **Record** keystrokes by pressing them.
+- **Record** keystrokes by pressing them, or the exact keys, for games.
 - Choose the application a page belongs to from those you have open, on every workspace.
 - **Import and Export** all pages, with their pictures if you like, in the Deck menu. You see what imported keys can do before they are in. See "Sharing pages" below.
 - Undo, for everything.
@@ -93,7 +94,7 @@ Both packages bring hidapi with them, and the udev rule that lets you open the d
 Keys that send keystrokes need nothing more on Hyprland, Sway and KDE, except that on the first two `wtype` is for typing what is not on your keyboard layout. X11 does need more.
 
 ```
-aura -S wtype                 # Hyprland, Sway
+aura -S wtype                 # Hyprland, Sway: for characters you have no key for
 aura -S xdotool xorg-xprop    # X11
 ```
 
@@ -148,6 +149,7 @@ make background               # only the icon
 make pages                    # every page, as text
 make pages ARGS="--pictures ~/pages"
 make doctor                   # when the deck does not respond
+make test                     # the tests; LATENCY=0 leaves out timing key presses
 ```
 
 `make help` lists the rest. In the terminal alone, `powerdeck run` puts your pages on the deck: Enter shows the next one, and a number shows that page.
@@ -181,7 +183,11 @@ While recording, PowerDeck asks the desktop to leave its own shortcuts alone. If
 
 ### Games
 
-Most games go by which key is pressed, not by what is on it. PowerDeck presses the same key that your keyboard has for it, so recording as usual will do for most.
+Most games go by which key is pressed, not by what is on it. PowerDeck presses the same key that your keyboard has for it, so recording as usual will do for most. It has been tried with Path of Exile 2, on Hyprland.
+
+Hold a key on the deck, and the game sees it held. You can hold several at once, such as one skill while you press another. If the deck is unplugged meanwhile, they are let go.
+
+Give the game a page of its own, as below, and it is there when the game starts.
 
 If you use several keyboard layouts, switch on "Record exact keys, for games", under the keystrokes. Then it writes down the place of each key, such as `key_q`, and always presses that one. The switch stays as you leave it, for every key on the deck.
 
@@ -341,7 +347,7 @@ reads, records and sends keys and text.
 says which application has the focus, on each desktop.
 
 `KDE`  
-does both in KDE's Wayland session, with `cbits/kde.c`.
+presses keys in Wayland sessions, KDE's or not, and says what has the focus in KDE's. With `cbits/kde.c`.
 
 `Settings`  
 PowerDeck's own file, readable JSON.

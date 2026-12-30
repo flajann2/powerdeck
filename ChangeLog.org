@@ -11,12 +11,14 @@
    + Keystrokes work in games. On Hyprland and Sway PowerDeck now presses the keys itself,
      with the codes a keyboard has for them. With wtype, the first came out as Escape there.
      It is only needed for characters that your keyboard layouts do not have
-   + Keys stay down for as long as the one on the deck is held, so they repeat
-   + A switch to record exact keys, by their place on the keyboard, such as =key_q=
+   + Keys stay down for as long as the one on the deck is held, so they repeat, and games see
+     them held. Several can be held at once. Series of keys are sent once, as before
+   + A switch to record exact keys, for games, by their place on the keyboard, such as =key_q=
    + Keystrokes arrive sooner: on those desktops, within a few milliseconds of the press
    + Tests for typing, and for how long it takes. =make test LATENCY=0= leaves out the latter
    + Only files are read as pictures, not devices, and none over 200 MB
-   + The library: new modules Bundle and Zip, and =View= has a new field, =rest=
+   + The library: new modules Bundle and Zip, and =View= has a new field, =rest=. =record= in
+     Keystrokes takes one argument more, and =hold= is new there
 
 ** 0.1.4.0
    + Keys press keys and type text, in the application that has the focus. Record them

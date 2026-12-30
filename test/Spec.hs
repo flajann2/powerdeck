@@ -15,9 +15,11 @@ import Data.IORef
 import Data.List qualified
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
+import Data.Maybe (isNothing)
 import Data.Set qualified as S
 import Data.Text (isInfixOf, isSuffixOf, pack)
 import Data.Text.Encoding (encodeUtf8)
+import Data.Time (UTCTime (..), fromGregorian)
 import Data.Word (Word8)
 import Network.Socket qualified as N
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
@@ -39,6 +41,7 @@ import PowerDeck.Deck
 import PowerDeck.Focus
 import PowerDeck.Gallery
 import PowerDeck.Image
+import PowerDeck.Image.Cache qualified as Cache
 import PowerDeck.Image.Cairo
 import PowerDeck.Image.Resize
 import PowerDeck.Import
@@ -53,6 +56,7 @@ import PowerDeck.Transport
 main :: IO ()
 main = do
   setLocaleEncoding utf8
+  makeAbsolute "dist-newstyle/cache-home" >>= setEnv "XDG_CACHE_HOME"
   commands <- lines <$> readFile (fixture "commands.txt")
   golden <- lines <$> readFile (fixture "protocol.txt")
   hspec $ do
@@ -134,6 +138,90 @@ main = do
       it "writes JPEGs with a JFIF header" $
         map (B.take 4 . nativeBytes . frameShown) (toList (frames (solid xl (PixelRGB8 1 2 3))))
           `shouldBe` [B.pack [0xff, 0xd8, 0xff, 0xe0]]
+
+    describe "pictures kept on disk" $ do
+      let black = PixelRGB8 0 0 0
+          file = "dist-newstyle/cached.webp"
+          of' colour n = Cache.source file colour n >>= maybe (fail "no source") pure
+          draw n = drawLookAt 1 n plain { icon = Just file } >>= either fail pure
+          fresh = do
+            Cache.cacheFolder >>= removePathForcibly
+            createDirectoryIfMissing True "dist-newstyle"
+            copyFile (fixture "moving.webp") file
+          nothing s = Cache.recall s >>= \x -> isNothing x `shouldBe` True
+          only = Cache.cacheFolder >>= \f -> map (f </>) <$> listDirectory f
+      it "come back as they were, for the same file, background and size" $ do
+        fresh
+        film <- draw 72
+        s <- of' black 72
+        nothing s
+        Cache.keep s film
+        back <- Cache.recall s
+        (back == Just film) `shouldBe` True
+        of' (PixelRGB8 1 2 3) 72 >>= nothing
+        of' black 144 >>= nothing
+        length <$> only `shouldReturn` 1
+      it "are drawn again when the file has changed, replacing the old" $ do
+        fresh
+        let draw' = of' black 72 >>= \s -> draw 72 >>= Cache.keep s
+        draw'
+        copyFile (fixture "moving.gif") file
+        of' black 72 >>= nothing
+        draw'
+        length <$> only `shouldReturn` 1
+        -- Even by one of the same size and date.
+        time <- getModificationTime file
+        copyFile file (file <> ".new") >> setModificationTime (file <> ".new") time >> renameFile (file <> ".new") file
+        of' black 72 >>= nothing
+      it "are as good as not there when damaged" $ do
+        fresh
+        s <- of' black 72
+        draw 72 >>= Cache.keep s
+        [kept] <- only
+        good <- B.readFile kept
+        forM_ ([B.take n good | n <- [0, 3, 40, B.length good - 5]] <> [B.map (+ 1) good, B.take (B.length good - 60) good <> B.replicate 60 7]) $ \bad -> do
+          B.writeFile kept bad
+          nothing s
+      it "are used by the gallery, which does without a place to keep them" $ do
+        fresh
+        let look' = plain { icon = Just file }
+            once' = newGallery 1 72 (const pure) >>= (`art` look') >>= wait
+        first' <- once'
+        length <$> only `shouldReturn` 1
+        again <- once'
+        (again == first') `shouldBe` True
+        folder <- Cache.cacheFolder
+        removePathForcibly folder >> writeFile folder ""
+        without <- once'
+        (without == first') `shouldBe` True
+        removePathForcibly folder
+      it "are taken anew while running, also when a missing file turns up" $ do
+        fresh
+        g <- newGallery 1 72 (const pure)
+        let look' = plain { icon = Just file }
+            now = art g look' >>= wait
+        old <- now
+        renewed g `shouldReturn` S.empty
+        copyFile (fixture "still.webp") file
+        renewed g `shouldReturn` S.fromList [file]
+        new <- now
+        (length (frames old), length (frames new)) `shouldBe` (5, 1)
+        removeFile file
+        renewed g `shouldReturn` S.fromList [file]
+        _ <- now
+        renewed g `shouldReturn` S.empty
+        copyFile (fixture "moving.webp") file
+        renewed g `shouldReturn` S.fromList [file]
+        back <- now
+        (back == old) `shouldBe` True
+      it "are thrown out when long unused" $ do
+        fresh
+        forM_ [72, 73, 74] $ \n -> of' black n >>= \s -> draw n >>= Cache.keep s
+        old : _ <- only
+        setModificationTime old (UTCTime (fromGregorian 2020 1 1) 0)
+        Cache.tidy
+        left <- only
+        (length left, old `elem` left) `shouldBe` (2, False)
 
     describe "settings from streamdeck-ui" $ do
       let v2 = readSettings (fixture "settings-v2.json") >>= either fail (pure . (M.! "CL01A0") . layouts)
@@ -478,6 +566,19 @@ main = do
           threadDelay 200000
         let dark = (nativeBytes (frameShown (NE.head (frames (solid originalV2 (PixelRGB8 0 0 0))))))
         [() | x <- sent, B.index x 1 == 7, B.take (B.length dark) (B.drop 8 x) == dark] `shouldBe` []
+      it "shows a picture again when its file changes, and only then" $ do
+        let file = "dist-newstyle/changing.webp"
+            pictured = blank { pages = M.singleton 1 (M.singleton (Key 4) (Button 1 (M.singleton 1 (Face plain { icon = Just file } [])))) }
+            keys sent = [B.index x 2 | x <- sent, B.index x 0 == 2]
+        createDirectoryIfMissing True "dist-newstyle"
+        copyFile (fixture "still.webp") file
+        _ <- with pictured $ \sent _ _ -> do
+          threadDelay 300000 >> forget sent >> threadDelay 2300000
+          keys <$> readIORef sent `shouldReturn` []
+          writeFile (file <> ".new") "" >> copyFile (fixture "corner.png") (file <> ".new") >> renameFile (file <> ".new") file
+          threadDelay 2500000
+          S.fromList . keys <$> readIORef sent `shouldReturn` S.singleton 4
+        pure ()
       it "shows a label when the picture is missing" $ do
         let lost = (two Nothing) { pages = M.singleton 1 (M.singleton (Key 2) (Button 1 (M.singleton 1 (Face (say "x") { icon = Just "/nowhere.png" } [])))) }
         (sent, notes) <- with lost $ \_ _ _ -> threadDelay 300000

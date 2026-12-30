@@ -11,7 +11,7 @@ license=('MIT')
 # Arch's dynamic ghc-libs can't break it. C libraries stay dynamic.
 depends=('cairo' 'fontconfig' 'glib2' 'glibc' 'gmp' 'gtk4' 'hicolor-icon-theme'
          'hidapi' 'librsvg' 'libwebp' 'libxkbcommon' 'pango' 'wayland'
-         'zeromq')
+         'zeromq' 'zlib')
 optdepends=('wtype: keystrokes in Hyprland and Sway'
             'xdotool: keystrokes in X11'
             'xorg-xprop: pages for applications in X11')

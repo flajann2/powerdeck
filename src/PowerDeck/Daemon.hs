@@ -8,6 +8,7 @@ module PowerDeck.Daemon
   , carryOut
   ) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async
 import Control.Concurrent.STM
 import Control.Exception
@@ -79,11 +80,17 @@ serving pressed release tell shared deck = do
     traverseFrames (evaluate . toNative spec) film
   view <- readTVarIO shared
   shine (level view)
+  -- What is on show comes first, before the other pages get in the queue.
+  mapM_ (art gallery) (M.elems (shown' view))
   bracket (newTVarIO =<< async (paint gallery True (shown' view))) (cancel <=< readTVarIO) $ \painting -> do
     tell (NowShowing (page view))
     -- Draw the other pages ahead of time.
     mapM_ (art gallery) (everyLook view)
-    loop gallery painting view False
+    renewals <- newTVarIO S.empty
+    -- Pictures may be changed by whoever draws them.
+    let watching = forever $ threadDelay 2000000 >> renewed gallery >>= \files ->
+          unless (S.null files) $ atomically (modifyTVar' renewals (files <>))
+    withAsync watching $ \_ -> loop gallery painting renewals view False
   where
     spec = deckSpec deck
     -- Brightness is not worth stopping for. If the deck has really gone, the
@@ -92,7 +99,7 @@ serving pressed release tell shared deck = do
     dimmed v = level v * dimTo (layout v) `div` 100
     everyLook v = concatMap (concatMap (map look . M.elems . faces) . M.elems) (pages (layout v))
 
-    loop gallery painting = go
+    loop gallery painting renewals = go
       where
         go v dim = do
           timer <- case dimAfter (layout v) of
@@ -100,10 +107,15 @@ serving pressed release tell shared deck = do
             _ -> newTVarIO False
           step' v dim timer
         step' v dim timer =
-          atomically ( (Just . Right <$> nextEvent deck) `orElse` (Just . Left <$> changed v)
+          atomically ( (Just . Right <$> nextEvent deck) `orElse` (Just . Left . Right <$> changed v)
+                       `orElse` (Just . Left . Left <$> (swapTVar renewals S.empty >>= \fs -> fs <$ check (not (S.null fs))))
                        `orElse` (Nothing <$ (readTVar timer >>= check)) ) >>= \case
             Nothing -> shine (dimmed v) >> go v True
-            Just (Left v') -> follow v v' dim
+            Just (Left (Left files)) -> do
+              repaint False v (M.filter (maybe False (`S.member` files) . icon) (shown' v))
+              mapM_ (art gallery) (everyLook v)
+              step' v dim timer
+            Just (Left (Right v')) -> follow v v' dim
             Just (Right (KeyDown key))
               -- Too dark to see what you are pressing, so this only wakes it.
               | dim, dimmed v < 20 -> shine (level v) >> go v False
@@ -122,17 +134,18 @@ serving pressed release tell shared deck = do
           when (dim || level v' /= level v) $ shine (level v')
           when (page v /= page v') $ tell (NowShowing (page v'))
           when (layout v /= layout v') $ void (keepOnly gallery (S.fromList (plain : everyLook v')))
-          when (shown' v /= shown' v') $ do
-            -- Leave alone what stays the same, so its animation plays on. But a
-            -- painting cut short may have left any key undone.
-            done <- poll =<< readTVarIO painting
-            cancel =<< readTVarIO painting
-            let different = case done of
-                  Just (Right ()) -> M.differenceWith
-                    (\new old -> if new == old then Nothing else Just new) (shown' v') (shown' v)
-                  _ -> shown' v'
-            atomically . writeTVar painting =<< async (paint gallery (page v /= page v') different)
+          when (shown' v /= shown' v') $
+            -- Leave alone what stays the same, so its animation plays on.
+            repaint (page v /= page v') v' $ M.differenceWith
+              (\new old -> if new == old then Nothing else Just new) (shown' v') (shown' v)
           go v' False
+
+        -- A painting cut short may have left any key undone.
+        repaint anew v these = do
+          done <- poll =<< readTVarIO painting
+          cancel =<< readTVarIO painting
+          let undone = case done of { Just (Right ()) -> these; _ -> shown' v }
+          atomically . writeTVar painting =<< async (paint gallery anew undone)
 
     changed v = do
       v' <- readTVar shared

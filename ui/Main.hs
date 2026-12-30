@@ -40,6 +40,7 @@ import PowerDeck.Daemon
 import PowerDeck.Focus
 import PowerDeck.Gallery
 import PowerDeck.Image
+import PowerDeck.Image.Cache qualified as Cache
 import PowerDeck.Image.Cairo
 import PowerDeck.Keystrokes
 import PowerDeck.Layout
@@ -94,6 +95,8 @@ start showIt = do
   code <- runApplication "de.atomlogik.PowerDeck" showIt startup activate $ \run -> do
     w <- readIORef works
     withAsync (attend (tell w) (station w)) $ \_ -> withAsync (keep w) $ \_ -> withAsync (attention w) $ \_ ->
+      -- Later, not to get in the way of starting.
+      withAsync (threadDelay 60000000 >> Cache.tidy) $ \_ ->
       withPlugins (complain (news w) . T.pack) (station w) run
         `finally` finish w
   when (code /= 0) $ exitWith (ExitFailure code)
@@ -763,10 +766,17 @@ build Works { station, news, leaving, tell, desktop, used } app = do
           forM_ problem (setLabel pictureWrong . T.pack)
           pure True
 
+      -- Pictures that have been changed since they were read.
+      renewing = do
+        up <- isVisible window
+        when up $ readIORef drawing >>= renewed >>= \files ->
+          unless (S.null files) $ forgetReels (maybe True (`S.notMember` files) . icon)
+        pure up
+
       appear = do
         up <- isVisible window
         present window
-        unless up $ every 33 tick
+        unless up $ every 33 tick >> every 2000 renewing
 
   -- Closed, the window costs nothing: no timer, and no pictures kept.
   hidesOnClose window $ do

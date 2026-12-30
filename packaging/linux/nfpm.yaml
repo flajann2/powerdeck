@@ -43,6 +43,7 @@ overrides:
       - libwebpdemux2
       - libwayland-client0
       - libxkbcommon0
+      - zlib1g
       - hicolor-icon-theme
     # What sends keystrokes, and says what has the focus
     recommends:
@@ -68,6 +69,7 @@ overrides:
       - libwebpdemux.so.2()(64bit)
       - libwayland-client.so.0()(64bit)
       - libxkbcommon.so.0()(64bit)
+      - libz.so.1()(64bit)
       - hicolor-icon-theme
     recommends:
       - wtype

@@ -4,6 +4,8 @@
 
 - Keys press keys and type text, in the application that has the focus. Record them in the window, or write them as in streamdeck-ui. On Hyprland, Sway, KDE and X11
 - Pages can belong to an application, and come forward with it. When it loses the focus, the page before comes back
+- Icons load much faster: scaling them takes a small part of the time it did, and the results are kept on disk for the next start
+- Icons whose files change are shown anew, without a restart
 
 ## 0.1.3.0
 

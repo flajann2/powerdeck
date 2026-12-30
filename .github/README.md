@@ -45,6 +45,8 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - **Starts when you log in**, if you switch that on in the Deck menu.
 - **Unplug and replug** the deck whenever you like.
 - **Takes over from streamdeck-ui**: your pages come across, and changes are kept in step both ways, so you can go back. See below.
+- **Quick to start**: pictures already scaled are kept in `~/.cache/powerdeck`, up to 500 MB of them. You can delete it at any time.
+- **Notices changed pictures**: save over an icon, and its keys show the new one within a few seconds.
 - **Settings you can read**: one JSON file, saved as you go.
 - **Plugins**: other programs, in any language, can follow the keys and change what is on show. In the AUR packages, or when you build it yourself: see Plugins below.
 - `powerdeck`, for the terminal: `run`, `pages`, `play`, `list`, `doctor` and `inspect`.
@@ -169,7 +171,7 @@ Name a page after an application, or choose the application under the page's nam
 
 When it gets the focus, its page comes forward, on the deck and in the window. An application is there to choose once you have used it while PowerDeck was running. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
 
-A website installed as an app, from Brave or Chrome, is an application of its own, with a name such as `brave-claude.ai__-Default`. The browser's page does not come forward for it, but you can give it one.
+A website installed as an app, from Brave or Chrome, is an application of its own, with a name such as `brave-claude.ai__-Default`. The browser's page does not come forward for it, though if you had turned to that page yourself, it stays. You can give the site a page of its own.
 
 ### Where this works
 
@@ -264,6 +266,9 @@ pure functions from intent to USB reports, and from reports to events.
 
 `Image`  
 decodes, scales and encodes. A still is a one-frame animation. WebP uses libwebp directly, SVG and labels librsvg and Pango, everything else JuicyPixels.
+
+`Image.Cache`  
+keeps scaled pictures on disk.
 
 `Gallery`  
 draws buttons in the background and keeps them. Pictures are read once, and only lettered again when a label changes.

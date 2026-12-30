@@ -414,6 +414,27 @@
    + A press reaches the client in about a millisecond, before anything is drawn.
    + streamdeck-ui's file does not get these pages.
 
+**** For every size of deck
+   A client can fit its pages to the decks there are, and should. PowerDeck tells it the
+   serial number, columns, rows and pixels along a key of each one, when it connects and
+   again whenever a deck is plugged in, unplugged or changed for another.
+
+   + Work out places from the columns and rows: the key in a column and row, both from 0, is
+     row × columns + column. Do not count on 15 keys.
+   + Give each page the serial number of the deck it is laid out for. A page for no deck in
+     particular goes on all of them. Keys that a deck does not have are not shown.
+   + Make the design from what you are told each time, and the mark from the design. When
+     another deck changes the design, the mark differs, and PowerDeck asks for the new
+     pages by itself.
+   + A deck that is not connected is listed too, marked as such. Its size may be a guess from
+     its pages, so expect it to change when the deck comes back.
+   + Text sizes are in pixels, and keys have between 72 and 120, so let the text grow with
+     them.
+   + A deck that PowerDeck has not seen before may start with a copy of the pages of the one
+     it knew, yours included. You are told of it like any other.
+
+   Music does all this: its keyboard is an octave on 15 keys, and a piano of two on an XL.
+
 **** In Haskell
    =PowerDeck.Plugins.Client= looks after the connection, so that this is a whole client:
 
@@ -433,7 +454,8 @@
        heard _ = pure ()
    #+end_src
 
-   =redesign= sends new pages if they have changed, =showSheet= brings one to the front, and
+   =design= is given the decks, see above, and is asked again when they change. =redesign=
+   sends new pages if they have changed, =showSheet= brings one to the front, and
    =showFace= switches the state of a key.
 
 **** In any other language
@@ -455,8 +477,8 @@
 
    + The *mark* is any text that stands for all you would send. A checksum of it will do. It
      must differ when the pages do, and be the same when they are the same.
-   + =Decks= comes again whenever a deck is plugged in or unplugged. Answer it with
-     =Resume=, as before.
+   + =Decks= comes again whenever a deck is plugged in or unplugged. Work your pages out
+     anew for those decks, and answer with =Resume= and their mark, as before.
    + PowerDeck acknowledges each message with =ACK= as well.
    + A client that says nothing for 3.5 seconds counts as gone.
    + An =Offer= can come at any time, to change the pages. Only keys that differ are drawn.

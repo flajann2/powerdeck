@@ -122,6 +122,31 @@ clients' = describe "clients" $ do
       v <- viewOf station
       (page v, M.keys (pages (layout v))) `shouldBe` (3, [1, 2, 3])
       tells (Key 0) v `shouldBe` [("music", "72")]
+  it "are told the size of each deck, and again when that changes, to lay their pages out for it" $ meeting $ \station -> do
+    -- As many keys as there are, on each deck.
+    let filled ds = pure (Design [Sheet (deckSerial d) "all" "All" [pad k (T.pack (show k)) (padFace "x") | k <- [0 .. deckColumns d * deckRows d - 1]] | d <- ds] [])
+        attach' f = atomically (modifyTVar' (attached station) f)
+        keysOn serial = readTVarIO (views station) >>= mapM readTVarIO . M.lookup serial >>= \v ->
+          pure (sum . map M.size . M.elems . pages . layout <$> v)
+        plugIn serial = atomically $ newTVar (open blank) >>= \v -> modifyTVar' (views station) (M.insert serial v)
+    attach' (M.insert "A1" mini)
+    asClient "music" filled $ \heard _ -> do
+      next heard `shouldReturn` Ready
+      keysOn "A1" `shouldReturn` Just 7     -- with the one on page 2
+      -- An XL in its place, which takes over its pages.
+      attach' (M.insert "A1" xl)
+      next heard `shouldReturn` Ready
+      keysOn "A1" `shouldReturn` Just 33
+      -- And others beside it.
+      forM_ [("B2", plus, 8), ("C3", originalV2, 15)] $ \(serial, spec, n) -> do
+        plugIn serial >> attach' (M.insert serial spec)
+        let settled' = next heard >> keysOn serial >>= \k -> unless (k == Just n) settled'
+        timeout 3000000 settled' `shouldReturn` Just ()
+      keysOn "A1" `shouldReturn` Just 33
+      -- One that is unplugged keeps them.
+      attach' (M.delete "A1")
+      next heard `shouldReturn` Ready
+      keysOn "A1" `shouldReturn` Just 33
   it "can show a page of theirs and switch a state" $ meeting $ \station -> do
     let two' = Design [Sheet "" "a" "A" [Pad 4 "go" NextFace 1 [padFace "Off", padFace "On"]]] []
     asClient "music" (\_ -> pure two') $ \heard c -> do

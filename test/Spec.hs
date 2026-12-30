@@ -394,6 +394,19 @@ main = do
         let s = M.singleton "A" (layout placed)
         decodeSettings (encodeSettings s) `shouldBe` Right s
         withoutClients (layout placed) { firstPage = 3 } `shouldBe` blank
+      it "come along to a new deck in place of the only one, but the two do not share them" $ do
+        station <- newStation (M.singleton "A" (layout placed))
+        (serial, v) <- atomically (welcome "B" xl station)
+        (serial, layout <$> Just (open (layout placed))) `shouldBe` ("B", Just (layout placed))
+        layout <$> readTVarIO v `shouldReturn` layout placed
+        atomically (modifyTVar' v (\w -> w { page = 2 }))
+        (_, a) <- atomically (welcome "A" originalV2 station)
+        page <$> readTVarIO a `shouldReturn` 1
+        -- A third one, with both of them there, starts afresh.
+        (_, c) <- atomically (welcome "C" mini station)
+        layout <$> readTVarIO c `shouldReturn` blank
+        M.keys <$> readTVarIO (views station) `shouldReturn` ["A", "B", "C"]
+        M.map keyCount <$> readTVarIO (attached station) `shouldReturn` M.fromList [("A", 15), ("B", 32), ("C", 6)]
       it "survive undoing a change from before they came" $ do
         let edited = editFace (Key 7) (\f -> f { actions = [Run "a"] }) v0
             back = restore blank 1 (placeClient "c" "1" (two "x") edited)

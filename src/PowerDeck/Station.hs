@@ -5,6 +5,7 @@ module PowerDeck.Station
   , Press (..)
   , newStation
   , attend
+  , welcome
   , settingsNow
   , follow
   , resting
@@ -77,23 +78,27 @@ attend tell station = bracket (newTVarIO M.empty) (mapM_ cancel <=< readTVarIO) 
       still <- any ((== foundPath d) . foundPath) <$> findDecks
       when still $ atomically (writeTVar (trouble station) (Just (displayException (e :: HIDError))))
 
-    -- Its own view, or the only one if no deck has that, or a new one.
-    claim d = do
-      known <- readTVar (views station)
-      busy  <- readTVar (attached station)
-      let serial = foundSerial d
-          use name v = do
-            modifyTVar' (attached station) (M.insert name (foundSpec d))
-            writeTVar (trouble station) Nothing
-            pure (name, v)
-      case (M.lookup serial known, M.toList known) of
-        (Just v, _) -> use serial v
-        (_, [("", v)]) -> writeTVar (views station) (M.singleton serial v) >> use serial v
-        (_, [(name, v)]) | M.notMember name busy -> use name v
-        _ -> do
-          v <- newTVar =<< opened station blank
-          writeTVar (views station) (M.insert serial v known)
-          use serial v
+    claim d = welcome (foundSerial d) (foundSpec d) station
+
+-- | Finds the view for a deck that has been plugged in: its own, or for one that is new
+-- here a view to start from. If there is just one other deck, and that is not connected,
+-- this may be instead of it, so it starts with a copy of the same pages.
+welcome :: String -> Spec -> Station -> STM (String, TVar View)
+welcome serial spec station = do
+  known <- readTVar (views station)
+  busy  <- readTVar (attached station)
+  v <- case (M.lookup serial known, M.toList known) of
+    (Just v, _) -> pure v
+    (_, [("", v)]) -> v <$ writeTVar (views station) (M.singleton serial v)
+    (_, [(name, other)]) | M.notMember name busy -> add known =<< remembered <$> readTVar other
+    _ -> add known blank
+  modifyTVar' (attached station) (M.insert serial spec)
+  writeTVar (trouble station) Nothing
+  pure (serial, v)
+  where
+    add known l = do
+      v <- newTVar =<< opened station l
+      v <$ writeTVar (views station) (M.insert serial v known)
 
 -- | Everything as it stands, for saving.
 settingsNow :: Station -> STM Settings

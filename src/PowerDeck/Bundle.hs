@@ -7,6 +7,7 @@
 module PowerDeck.Bundle
   ( -- * Making one
     bundled
+  , onlyPage
     -- * Opening one
   , Bundle (..)
   , openPages
@@ -60,6 +61,21 @@ bundled s = do
       files = [ (inside path, map toLower (takeExtension path) `elem` [".svg", ".bmp", ".tga"], bytes) | (path, bytes) <- there ]
   pure ( zipped (("pages.json", True, encodeSettings (relocated inside s)) : files)
        , [path | (path, Left _) <- found] )
+
+-- | One page of a deck, to share by itself, and how many of its keys led to other
+-- pages. Those no longer do, as the others are not there. It is not for any deck in
+-- particular, so it does not say which it comes from.
+onlyPage :: Int -> Layout -> (Settings, Int)
+onlyPage n l = (M.singleton "shared" blank
+    { pages = M.map (M.map (\b -> b { faces = M.map stay (faces b) })) mine
+    , pageNames = M.filterWithKey (\k _ -> k == n) (pageNames l)
+    , pageApps = M.filterWithKey (\k _ -> k == n) (pageApps l)
+    , firstPage = n }
+  , length [() | p <- M.elems mine, b <- M.elems p, any (any away . actions) (faces b)])
+  where
+    mine = M.filterWithKey (\k _ -> k == n) (pages l)
+    stay f = f { actions = filter (not . away) (actions f) }
+    away = \case { GoTo m -> m /= n; _ -> False }
 
 -- | Numbers those that would be the same, to someone who ignores case too.
 distinct :: [FilePath] -> [FilePath]

@@ -229,12 +229,15 @@ All in the Deck menu, for another computer or for other people:
 | Button               | Makes                                                          |
 |----------------------|----------------------------------------------------------------|
 | Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons   |
+| Export This Page     | the same with only the page on show, such as for one game      |
 | Export               | a `.json` file with the pages alone, and where their icons are |
 | Import               | takes either, and files exported by streamdeck-ui              |
 
 **Only import pages if you trust where they come from.** Their keys can run any command, as you. So before anything is imported, PowerDeck shows every command they can run, every text they can type and every key they can press, also in states that are not on show. Hidden characters are made visible. If there is anything you do not understand, do not import it.
 
 Before you give yours to anyone, look them over too: your commands and texts are in there as they are.
+
+A page exported by itself does not say which deck it is from. Its keys that led to your other pages no longer lead anywhere in the file.
 
 You then choose what becomes of the pages you have:
 

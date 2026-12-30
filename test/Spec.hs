@@ -532,6 +532,21 @@ main = do
         atomically (dimOrWake st)
         M.elems <$> rests `shouldReturn` [Awake, Awake]
 
+      it "can be exported one at a time, with nothing of the others" $ do
+        let key as i = Button 1 (M.singleton 1 (Face plain { icon = Just i } as))
+            l = blank { pages = M.fromList [(1, M.singleton (Key 0) (key [Run "secret"] "/a.png")), (4, M.fromList [(Key 0, key [PressKeys "q", GoTo 1] "/b.png"), (Key 1, key [GoTo 4] "/b.png"), (Key 2, key [GoTo 9, GoTo 1] "/b.png")])]
+                      , pageNames = M.fromList [(1, "Private"), (4, "Portal 2")], pageApps = M.fromList [(1, "firefox"), (4, "steam_app_620")] }
+            (one, led) = onlyPage 4 l
+            as' s = [actions f | x <- M.elems s, p <- M.elems (pages x), b <- M.elems p, f <- M.elems (faces b)]
+        (M.keys one, led, as' one) `shouldBe` (["shared"], 2, [[PressKeys "q"], [GoTo 4], []])
+        any (`B.isInfixOf` encodeSettings one) ["secret", "Private", "firefox", "a.png"] `shouldBe` False
+        -- And goes with the pages someone else has, on whichever deck they have.
+        st <- newStation (M.singleton "THEIRS" l)
+        atomically (addIn "THEIRS" one st) `shouldReturn` (["THEIRS"], ["steam_app_620"])
+        got <- atomically (settingsNow st)
+        fmap (M.map length . pages) got `shouldBe` M.singleton "THEIRS" (M.fromList [(1, 1), (4, 3), (5, 3)])
+        [n | GoTo n <- concat (as' got)] `shouldBe` [1, 4, 9, 1, 5]
+
     describe "zip files" $ do
       let content z = [(n, c) | (n, _, c) <- z]
           some = [("pages.json", True, B.concat (replicate 500 "hello ")), ("icons/\228 \1078.png", False, B.pack [0 .. 255]), ("empty", True, "")]

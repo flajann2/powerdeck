@@ -290,6 +290,7 @@
    | Button               | Makes                                                          |
    |----------------------+----------------------------------------------------------------|
    | Export with Pictures | a =.powerdeck= file: every page of every deck, and all icons   |
+   | Export This Page     | the same with only the page on show, such as for one game      |
    | Export               | a =.json= file with the pages alone, and where their icons are |
    | Import               | takes either, and files exported by streamdeck-ui              |
 
@@ -300,6 +301,9 @@
 
    Before you give yours to anyone, look them over too: your commands and texts are in there
    as they are.
+
+   A page exported by itself does not say which deck it is from. Its keys that led to your
+   other pages no longer lead anywhere in the file.
 
    You then choose what becomes of the pages you have:
 

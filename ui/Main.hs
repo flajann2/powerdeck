@@ -18,6 +18,7 @@ import Control.Monad
 import Data.ByteString.Lazy (toStrict)
 import Data.Foldable (toList)
 import Data.IORef
+import Data.Char (isPrint)
 import Data.List (elemIndex, find, partition, sortOn)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
@@ -668,16 +669,31 @@ build works@Works { station, news, leaving, tell, desktop, used, proper } app = 
       Right () -> complain news ("Your pages are saved in " <> T.pack file <> "."))
   bundleButton <- textButton "Export with Pictures…"
   tooltip bundleButton "Save all pages of every deck with their pictures in one .powerdeck file, for another computer or someone else"
-  on bundleButton "clicked" $ hidePopover pop >> pickSettings window (Just "my-pages.powerdeck") (\file -> do
-    now <- atomically (settingsNow station)
-    -- There may be a lot of pictures, so not while the window waits.
-    void $ forkIO $ try (bundled now >>= \(zip', lost) -> lost <$ replaceFile file (toStrict zip')) >>= \case
-      Left e -> complain news ("Could not export your pages: " <> T.pack (show (e :: IOException)))
-      Right lost -> complain news ("Your pages and their pictures are in " <> T.pack file
-        <> ". So are your commands and texts: look those over before you give it to anyone."
-        <> (if null lost then "" else " These pictures could not be read, and are not in it: " <> T.intercalate ", " (map T.pack lost) <> ".")))
+  let exportTo file what now also =
+        -- There may be a lot of pictures, so not while the window waits.
+        void $ forkIO $ try (bundled now >>= \(zip', lost) -> lost <$ replaceFile file (toStrict zip')) >>= \case
+          Left e -> complain news ("Could not export " <> what <> ": " <> T.pack (show (e :: IOException)))
+          Right lost -> complain news (T.toUpper (T.take 1 what) <> T.drop 1 what <> " and the pictures are in " <> T.pack file
+            <> ". So are the commands and texts: look those over before you give it to anyone." <> also
+            <> (if null lost then "" else " These pictures could not be read, and are not in it: " <> T.intercalate ", " (map T.pack lost) <> "."))
+  on bundleButton "clicked" $ hidePopover pop >> pickSettings window (Just "my-pages.powerdeck") (\file ->
+    atomically (settingsNow station) >>= \now -> exportTo file "your pages" now "")
+  pageButton <- textButton "Export This Page…"
+  tooltip pageButton "Save only the page on show, with its pictures, in a .powerdeck file. For sharing the keys for one game or program."
+  on pageButton "clicked" $ hidePopover pop >> scene >>= \s -> do
+    let v = viewNow s
+        title = pageTitle (layout v) (page v)
+        (now, led) = onlyPage (page v) (layout v)
+        name = T.dropWhile (== '.') (T.map (\c -> if isPrint c && c `notElem` ("/\\:" :: String) then c else '_') (T.strip title))
+    if M.null (current v) then complain news ("There is nothing on " <> title <> " to export yet.") else
+      pickSettings window (Just (T.unpack (if T.null name then "page" else name) <> ".powerdeck")) $ \file ->
+        exportTo file ("the page " <> title) now $ case led of
+          0 -> ""
+          1 -> " One key led to another page. In the file it does not, as that page is not in there."
+          n -> " " <> T.pack (show n) <> " keys led to other pages. In the file they do not, as those pages are not in there."
   append deckBox =<< row 6 [importButton <$ expandX importButton, exportButton <$ expandX exportButton]
   append deckBox bundleButton
+  append deckBox pageButton
 
   quitButton <- textButton "Quit PowerDeck"
   on quitButton "clicked" $ quit app

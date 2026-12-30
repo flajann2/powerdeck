@@ -20,6 +20,7 @@ module PowerDeck.Layout
   , goTo
   , nextPage
   , forApplication
+  , forApplicationCalled
   , press
   , remembered
     -- * Changing one
@@ -30,6 +31,8 @@ module PowerDeck.Layout
   , removePage
   , renamePage
   , givePage
+  , nameAfter
+  , addPages
   , faceAt
   , editFace
   , chooseFace
@@ -47,7 +50,8 @@ import Control.Applicative ((<|>))
 import Data.List qualified as L
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -151,14 +155,18 @@ nextPage v = maybe v (\(n, _) -> v { page = n }) (following <|> M.lookupMin ever
 -- That is not the page of another application, and if someone has turned the
 -- page meanwhile, it stays as it is.
 forApplication :: Text -> View -> View
-forApplication app v = fromMaybe back $ do
+forApplication app = forApplicationCalled [app]
+
+-- | The same, for one that goes by several names.
+forApplicationCalled :: [Text] -> View -> View
+forApplicationCalled names v = fromMaybe back $ do
   n <- listToMaybe (given ++ called)
   there <- goTo n v
   Just there { lent = if n == before then Nothing else Just (n, before) }
   where
     l = layout v
-    given = [n | (n, a) <- M.toList (pageApps l), sameApp a app]
-    called = [n | (n, t) <- M.toList (pageNames l), M.notMember n (pageApps l), sameApp t app]
+    given = [n | (n, a) <- M.toList (pageApps l), any (sameApp a) names]
+    called = [n | (n, t) <- M.toList (pageNames l), M.notMember n (pageApps l), any (sameApp t) names]
     before = ownPage v
     back = (fromMaybe v (goTo before v)) { lent = Nothing }
 
@@ -245,6 +253,49 @@ givePage n app v = v { layout = l { pageApps = maybe id (M.insert n) app (M.filt
   where
     l = layout v
     others m a = m /= n && maybe True (not . sameApp a) app
+
+-- | Pages that are still called what their application goes by get its proper name,
+-- now that it is known.
+nameAfter :: Map Text Text -> View -> View
+nameAfter proper v = v { layout = l { pageNames = M.mapWithKey better (pageNames l) } }
+  where
+    l = layout v
+    better n t | M.lookup n (pageApps l) == Just t = M.findWithDefault t t proper
+               | otherwise = t
+
+-- | Adds the pages of another layout after those there are, except empty ones, and
+-- shows the first of them. They get new numbers, and what leads from one to another
+-- still does. A name there is already gets a number. An application that has a page
+-- keeps it: those are returned too.
+addPages :: Layout -> View -> (View, [Text])
+addPages new v = case M.lookupMin arriving of
+  Nothing -> (v, [])
+  Just (first', _) -> (v { layout = l
+    { pages = M.union (pages l) arriving
+    , pageNames = M.union (pageNames l) named
+    , pageApps = M.union (pageApps l) given }, page = first', lent = Nothing }, kept)
+  where
+    l = layout v
+    wanted = M.filter (not . M.null) (pages new)
+    numbers = M.fromList (zip (M.keys wanted) [maybe 1 ((+ 1) . fst) (M.lookupMax (pages l)) ..])
+    renumbered = M.mapKeys (\n -> M.findWithDefault n n numbers) . (`M.intersection` numbers)
+    arriving = renumbered (M.map (M.map (\b -> b { faces = M.map leading (faces b) })) wanted)
+    leading f = f { actions = mapMaybe lead (actions f) }
+    -- One that has not come along would be some page of ours.
+    lead = \case
+      GoTo n -> GoTo <$> M.lookup n numbers
+      a -> Just a
+
+    named = snd (L.mapAccumL free (S.fromList (map T.toCaseFold (M.elems (pageNames l)))) (renumbered (pageNames new)))
+    free taken t = (S.insert (T.toCaseFold t') taken, t')
+      where t' = fromMaybe t (L.find ((`S.notMember` taken) . T.toCaseFold)
+                   (t : [t <> T.pack (" (" <> show i <> ")") | i <- [2 :: Int ..]]))
+
+    (given, kept) = M.foldlWithKey' give (M.empty, []) (renumbered (pageApps new))
+    give (g, k) n a | any (sameApp a) ours = (g, k ++ [a])
+                    | any (sameApp a) (M.elems g) = (g, k)
+                    | otherwise = (M.insert n a g, k)
+    ours = M.elems (pageApps l) ++ M.elems (M.withoutKeys (pageNames l) (M.keysSet (pageApps l)))
 
 -- | What a key on the current page shows now. Untouched keys have one empty face.
 faceAt :: Key -> View -> Face

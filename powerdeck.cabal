@@ -103,6 +103,7 @@ library
                      PowerDeck.Protocol
                      PowerDeck.Settings
                      PowerDeck.Station
+                     PowerDeck.Steam
                      PowerDeck.Transport
                      PowerDeck.Zip
   -- What GCC 14 refuses by default, older compilers should refuse too.

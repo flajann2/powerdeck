@@ -18,7 +18,7 @@ import Control.Monad
 import Data.ByteString.Lazy (toStrict)
 import Data.Foldable (toList)
 import Data.IORef
-import Data.List (elemIndex, find, partition)
+import Data.List (elemIndex, find, partition, sortOn)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set qualified as S
@@ -52,6 +52,7 @@ import PowerDeck.Model
 import PowerDeck.Plugins
 import PowerDeck.Settings
 import PowerDeck.Station
+import PowerDeck.Steam (gamesNamed)
 
 main :: IO ()
 main = do
@@ -113,6 +114,7 @@ data Works = Works
   , leaving :: TVar Bool
   , desktop :: Maybe Desktop         -- ^ One that says what has the focus
   , used    :: TVar (S.Set Text)     -- ^ Applications to choose from: those seen so far
+  , proper  :: TVar (M.Map Text Text) -- ^ What some of them are really called
   , tell    :: Notice -> IO ()
   , keep    :: IO ()          -- ^ Saves changes, for as long as it runs
   , finish  :: IO ()          -- ^ Saves what was changed in the last moment
@@ -122,14 +124,29 @@ data Works = Works
 attention :: Works -> IO ()
 attention w = forM_ (desktop w) $ \d -> watchFocus d $ \app ->
   -- Coming here is to change the page that is on show, so it stays.
-  unless (app `elem` ourselves) $ atomically $ do
+  unless (app `elem` ourselves) $ do
+   learn w [app]
+   atomically $ do
+    called <- M.lookup app <$> readTVar (proper w)
     unless (T.null app) $ modifyTVar' (used w) (S.insert app)
-    follow (station w) app
+    follow (station w) (app : maybe [] pure called)
+
+-- | Finds out what games are called that only go by a number.
+learn :: Works -> [Text] -> IO ()
+learn w apps = do
+  known <- readTVarIO (proper w)
+  found <- gamesNamed (filter (`M.notMember` known) apps)
+  unless (M.null found) $ atomically $ do
+    modifyTVar' (proper w) (M.union found)
+    readTVar (views (station w)) >>= mapM_ (\v -> modifyTVar' v (nameAfter found))
 
 -- | Takes in the applications that have windows anywhere, for choosing from.
 survey :: Works -> IO ()
 survey w = forM_ (desktop w) $ \d -> do
   apps <- openApplications d
+  -- Also those that have a page, but do not run now.
+  owning <- atomically (readTVar (views (station w)) >>= fmap (concatMap (M.elems . pageApps . layout)) . mapM readTVar . M.elems)
+  learn w (apps ++ owning)
   atomically $ modifyTVar' (used w) (\before ->
     let now = S.union before (S.fromList (filter (`notElem` ourselves) apps)) in if now == before then before else now)
 
@@ -150,6 +167,7 @@ prepare = do
   over <- newTVarIO False
   desktop' <- findDesktop
   apps <- newTVarIO S.empty
+  names <- newTVarIO M.empty
   said <- newTVarIO $ case (problem, source) of
     (Just why, _) -> Just ("Your settings could not be read, so nothing will be saved. " <> T.pack why)
     (_, OldProgram f) -> Just (T.pack ("These pages come from " <> takeFileName f
@@ -161,7 +179,7 @@ prepare = do
   forM_ [sigINT, sigTERM, sigHUP] $ \s ->
     installHandler s (Catch (atomically (writeTVar over True))) Nothing
   pure Works
-    { station = decksNow, news = said, leaving = over, desktop = desktop', used = apps
+    { station = decksNow, news = said, leaving = over, desktop = desktop', used = apps, proper = names
     , tell = \case
         NowShowing _ -> pure ()
         n -> complain said (T.pack (explain n))
@@ -214,6 +232,7 @@ data Scene = Scene
   , undoNow  :: Maybe Text
   , copyNow  :: Maybe Button         -- ^ The key last copied
   , appsNow  :: [Text]               -- ^ Applications to choose from
+  , properNow :: M.Map Text Text     -- ^ What some of them are really called
   } deriving Eq
 
 -- | A look ready for the screen: each frame with the time it ends, and what
@@ -249,7 +268,7 @@ style = unlines
 
 -- | Makes the window. The result shows it again once it has been closed.
 build :: Works -> Object -> IO (IO ())
-build works@Works { station, news, leaving, tell, desktop, used } app = do
+build works@Works { station, news, leaving, tell, desktop, used, proper } app = do
   css style
   window <- applicationWindow app
   windowTitle window "PowerDeck"
@@ -267,8 +286,8 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
   before   <- newIORef Nothing
 
   let scene = do
-        (known, here, why, said, seen) <- atomically $ (,,,,) <$> readTVar (views station)
-          <*> readTVar (attached station) <*> readTVar (trouble station) <*> readTVar news <*> readTVar used
+        (known, here, why, said, seen, called) <- atomically $ (,,,,,) <$> readTVar (views station)
+          <*> readTVar (attached station) <*> readTVar (trouble station) <*> readTVar news <*> readTVar used <*> readTVar proper
         wanted <- readIORef picked
         let first' = fromMaybe "" (listToMaybe (M.keys here ++ M.keys known))
             serial = case wanted of { Just d | M.member d known -> d; _ -> first' }
@@ -283,7 +302,7 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
           , live = M.member serial here, viewNow = view
           , keyNow = if key `elem` allKeys spec then key else Key 0
           , newsNow = maybe said (Just . T.pack) why, undoNow = undo
-          , copyNow = held, appsNow = S.toList seen }
+          , copyNow = held, appsNow = S.toList seen, properNow = called }
 
       alter f = do
         s <- scene
@@ -386,7 +405,7 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
     n <- getChoice belongs
     forM_ (listToMaybe (drop n (owners s))) $ \(a, _) -> edit "application" $ \s' ->
       -- The page is called after it too. A name given later does not undo the choice.
-      let n' = page (viewNow s') in maybe id (renamePage n') a . givePage n' a
+      let n' = page (viewNow s') in maybe id (renamePage n' . properly s') a . givePage n' a
   belongsRow <- row 10 [text "Comes forward with", pure belongs]
   centred belongsRow
   visible belongsRow (isJust desktop)
@@ -611,7 +630,7 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
 
   importButton <- textButton "Import…"
   tooltip importButton "Take over pages from a file, made here or by streamdeck-ui"
-  let bringIn file bundle = do
+  let bringIn file bundle way = do
         aside <- (<.> "before-import.json") . dropExtension <$> ownSettings
         icons <- getXdgDirectory XdgData "powerdeck/icons"
         old <- atomically (settingsNow station)
@@ -622,12 +641,19 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
           Left e -> complain news ("Nothing was imported: " <> T.pack (show (e :: IOException)))
           Right new -> do
             s <- scene
-            changed <- atomically (takeIn (deckNow s) new station)
+            (changed, kept) <- atomically $ case way of
+              Add -> addIn (deckNow s) new station
+              Replace -> (\ds -> (ds, [])) <$> takeIn (deckNow s) new station
             when (deckNow s `elem` changed) $ do
               modifyIORef' history (take 200 . (("import", layout (viewNow s), page (viewNow s)) :))
               writeIORef lastEdit Nothing
-            complain news ("The pages in " <> plainly (T.pack (takeFileName file)) <> " are in"
-              <> (if M.null old then "." else ". Those you had are in " <> T.pack aside <> "."))
+            let named = plainly (T.pack (takeFileName file))
+            complain news $ if null changed then "Nothing was imported: the pages in " <> named <> " are all empty." else case way of
+              Add -> "The pages in " <> named <> " are in, after yours."
+                <> (if null kept then "" else " You already had a page for " <> T.intercalate ", " (map (plainly . properly s) kept)
+                    <> ", so yours still comes forward.")
+              Replace -> "The pages in " <> named <> " are in"
+                <> (if M.null old then "." else ". Those you had are in " <> T.pack aside <> ".")
   on importButton "clicked" $ hidePopover pop >> pickSettings window Nothing (\file -> openPages file >>= \case
     Left why -> complain news ("Nothing was imported. " <> plainly (T.pack why))
     Right bundle
@@ -871,8 +897,11 @@ build works@Works { station, news, leaving, tell, desktop, used } app = do
   pure appear
 
 
+-- | What becomes of the pages there are when others are imported.
+data Way = Add | Replace
+
 -- | Shows what pages from elsewhere can do, before any of it is taken over.
-review :: Object -> Text -> Bundle -> IO () -> IO ()
+review :: Object -> Text -> Bundle -> (Way -> IO ()) -> IO ()
 review window file bundle goAhead = do
   w <- dialogOver window "Import Pages" 640 (if null things then 260 else 620)
   trust <- text "Only import pages if you trust where they come from." >>= \l -> l <$ (styled ["big"] l >> wrapping 60 l)
@@ -886,16 +915,18 @@ review window file bundle goAhead = do
   list <- scrolling shown'
   expandY list
   visible list (not (null things))
-  undoable <- hint ("The pages you have for the same deck are replaced. They are put aside in a file first."
-    <> (if M.null (bundlePictures bundle) then "" else " " <> T.pack (show (M.size (bundlePictures bundle))) <> " pictures come with the new ones."))
+  undoable <- hint ("Add puts them after your pages, which stay as they are. Replace puts them in place of those you have for the same deck, which are kept in a file."
+    <> (if M.null (bundlePictures bundle) then "" else case M.size (bundlePictures bundle) of { 1 -> " One picture comes with the new ones."; n -> " " <> T.pack (show n) <> " pictures come with the new ones." }))
   wrapping 70 undoable
   cancel' <- textButton "Cancel"
-  yes <- textButton "Import"
-  unless (null things) $ styled ["destructive-action"] yes
+  replace' <- textButton "Replace My Pages"
+  styled ["destructive-action"] replace'
+  yes <- textButton "Add to My Pages"
   on cancel' "clicked" $ destroyWindow w
-  on yes "clicked" $ destroyWindow w >> goAhead
+  on replace' "clicked" $ destroyWindow w >> goAhead Replace
+  on yes "clicked" $ destroyWindow w >> goAhead Add
   onKeys w "Escape" $ destroyWindow w
-  buttons <- row 8 [pure cancel', pure yes]
+  buttons <- row 8 [pure cancel', pure replace', pure yes]
   atEnd buttons
   all' <- column 12 [pure trust, pure why, pure what, pure list, pure undoable, pure buttons]
   styled ["review"] all'
@@ -949,7 +980,11 @@ destinations s = (Nothing, "Stay here") : [(Just n, pageTitle l n) | n <- M.keys
 -- | What the page on show can come forward with. An application that has not been
 -- used yet is still listed if the page is its own.
 owners :: Scene -> [(Maybe Text, Text)]
-owners s = (Nothing, "An application called the same") : [(Just a, a) | a <- S.toList (S.fromList (appsNow s ++ M.elems (pageApps (layout (viewNow s)))))]
+owners s = (Nothing, "An application called the same") : sortOn (T.toCaseFold . snd)
+  [(Just a, properly s a) | a <- S.toList (S.fromList (appsNow s ++ M.elems (pageApps (layout (viewNow s)))))]
+
+properly :: Scene -> Text -> Text
+properly s a = M.findWithDefault a a (properNow s)
 
 -- | Replaces the one action of a kind, keeping the order they run in.
 setAction :: (Action -> Bool) -> Maybe Action -> Face -> Face

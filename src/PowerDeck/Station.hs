@@ -10,6 +10,7 @@ module PowerDeck.Station
   , resting
   , dimOrWake
   , takeIn
+  , addIn
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -20,6 +21,7 @@ import Control.Monad
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
 import Data.Maybe (isJust)
+import Data.Set qualified as S
 import Data.Text (Text)
 
 import PowerDeck.Daemon
@@ -97,11 +99,11 @@ settingsNow :: Station -> STM Settings
 settingsNow station = traverse (fmap remembered . readTVar) . M.delete "" =<< readTVar (views station)
 
 -- | Has every deck show what goes with the application that has the focus now.
--- Empty is for none.
-follow :: Station -> Text -> STM ()
-follow station app = readTVar (views station) >>= mapM_ (\v -> do
+-- Empty is for none. It may go by several names.
+follow :: Station -> [Text] -> STM ()
+follow station names = readTVar (views station) >>= mapM_ (\v -> do
   before <- readTVar v
-  let after = forApplication app before
+  let after = forApplicationCalled names before
   when (after /= before) $ writeTVar v after)
 
 -- | Nothing if no deck is connected, or else whether all that are have been dimmed.
@@ -133,3 +135,24 @@ takeIn here new station = do
     Nothing -> newTVar (open l)
   unless (M.null meant) $ writeTVar (views station) (M.union added known)
   pure (M.keys meant)
+
+-- | Adds pages from elsewhere to those there are, with 'addPages'. They go to the
+-- decks they were made for. If none of those is known here, they all go to the deck
+-- given. Says which decks have more pages now, and which applications already had
+-- one.
+addIn :: String -> Settings -> Station -> STM ([String], [Text])
+addIn here new station = do
+  known <- M.delete "" <$> readTVar (views station)
+  if M.null known then (\ds -> (ds, [])) <$> takeIn here new station else do
+    let strangers = M.null (M.intersection known new)
+    said <- forM (M.toList new) $ \(serial, l) -> do
+      let to = if strangers && M.member here known then here else serial
+      M.lookup to <$> readTVar (views station) >>= \case
+        Nothing -> do
+          v <- newTVar (open l)
+          ([to], []) <$ modifyTVar' (views station) (M.insert to v)
+        Just v -> do
+          before <- readTVar v
+          let (after, kept) = addPages l before
+          if after == before then pure ([], []) else ([to], kept) <$ writeTVar v after
+    pure (S.toList (S.fromList (concatMap fst said)), concatMap snd said)

@@ -26,7 +26,7 @@ import Data.Word (Word8)
 import Network.Socket qualified as N
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import System.Directory
-import System.Environment (setEnv)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.Posix.Signals (raiseSignal, sigHUP, sigTERM)
 import System.FilePath (takeFileName, (</>))
 import System.IO (IOMode (ReadWriteMode), hClose, hFlush)
@@ -55,6 +55,7 @@ import PowerDeck.Model
 import PowerDeck.Protocol
 import PowerDeck.Settings
 import PowerDeck.Station
+import PowerDeck.Steam
 import PowerDeck.Transport
 import PowerDeck.Zip
 
@@ -467,6 +468,32 @@ main = do
         v <- (M.! "A") <$> readTVarIO (views st)
         _ <- atomically (takeIn "A" (M.singleton "A" (named "new")) st)
         M.lookup 1 . pageNames . layout <$> readTVarIO v `shouldReturn` Just "new"
+      it "can be added to those there are" $ do
+        let going = Face plain [GoTo 3, GoTo 2, GoTo 9, Run "x"]
+            kit = blank { pages = M.fromList [(1, M.empty), (2, M.singleton (Key 0) (Button 1 (M.singleton 1 going))), (3, M.singleton (Key 1) (Button 1 (M.singleton 1 going))), (5, M.singleton (Key 2) (Button 1 (M.singleton 1 emptyFace)))]
+                        , pageNames = M.fromList [(1, "empty"), (2, "Music"), (3, "music (2)"), (5, "Mail")]
+                        , pageApps = M.fromList [(2, "steam_app_620"), (3, "org.mozilla.firefox"), (5, "kitty")] }
+            mine = blank { pages = M.fromList [(1, M.empty), (4, M.empty)], pageNames = M.fromList [(1, "MUSIC"), (4, "Kitty")], pageApps = M.singleton 1 "firefox", brightnessLevel = 33 }
+            (v, kept) = addPages kit (open mine)
+            l = layout v
+        M.keys (pages l) `shouldBe` [1, 4, 5, 6, 7]
+        pageNames l `shouldBe` M.fromList [(1, "MUSIC"), (4, "Kitty"), (5, "Music (2)"), (6, "music (2) (2)"), (7, "Mail")]
+        (pageApps l, kept) `shouldBe` (M.fromList [(1, "firefox"), (5, "steam_app_620")], ["org.mozilla.firefox", "kitty"])
+        (page v, brightnessLevel l) `shouldBe` (5, 33)
+        -- Page 9 was missing there, and must not become one of ours.
+        [actions f | p <- M.elems (pages l), b <- M.elems p, f <- M.elems (faces b)] `shouldBe` [[GoTo 6, GoTo 5, Run "x"], [GoTo 6, GoTo 5, Run "x"], []]
+        fst (addPages blank (open mine)) `shouldBe` open mine
+      it "are added to the decks they are for, or else to the one on show" $ do
+        let full t = (named t) { pages = M.singleton 1 (M.singleton (Key 0) (Button 1 (M.singleton 1 emptyFace))) }
+            add here old new = do
+              st <- newStation (M.fromList old)
+              (changed, _) <- atomically (addIn here (M.fromList new) st)
+              (,) changed . M.toList <$> atomically (readTVar (views st) >>= traverse (fmap (M.elems . pageNames . layout) . readTVar))
+            two = [("A", full "a"), ("B", full "b")]
+        add "A" two [("B", full "new"), ("C", full "c")] `shouldReturn` (["B", "C"], [("A", ["a"]), ("B", ["b", "new"]), ("C", ["c"])])
+        add "A" two [("X", full "x"), ("Y", full "y")] `shouldReturn` (["A"], [("A", ["a", "x", "y"]), ("B", ["b"])])
+        add "" [] [("X", full "x")] `shouldReturn` (["X"], [("X", ["x"])])
+        add "A" two [("X", blank)] `shouldReturn` ([], [("A", ["a"]), ("B", ["b"])])
       it "dims only decks that are there" $ do
         st <- newStation (M.fromList [("A", blank), ("B", blank)])
         let rests = atomically (readTVar (views st) >>= traverse (fmap rest . readTVar))
@@ -587,6 +614,26 @@ main = do
         map page (scanl (flip forApplication) (turned { page = 1 }) ["firefox", ""]) `shouldBe` [1, 2, 1]
         -- What is saved is the page before, not the one that came forward.
         firstPage (remembered (forApplication "firefox" v1)) `shouldBe` 1
+      it "come forward for games by number or by name, and are called after them" $ do
+        let numbered = givePage 2 (Just "steam_app_620") (renamePage 2 "steam_app_620" v0)
+            called = nameAfter (M.singleton "steam_app_620" "Portal 2")
+        map (\as -> page (forApplicationCalled as (renamePage 3 "Portal 2" v0))) [["steam_app_620", "Portal 2"], ["steam_app_620"], [""]] `shouldBe` [3, 1, 1]
+        pageNames (layout (called numbered)) `shouldBe` M.fromList [(2, "Portal 2"), (3, "Kate")]
+        pageApps (layout (called numbered)) `shouldBe` M.singleton 2 "steam_app_620"
+        called (renamePage 2 "Mine" numbered) `shouldBe` renamePage 2 "Mine" numbered
+      it "know what Steam's games are called" $ do
+        map steamGame ["steam_app_2694490", "Steam_App_620", "steam_app_", "steam_app_../x", "steam", "firefox"]
+          `shouldBe` [Just "2694490", Just "620", Nothing, Nothing, Nothing, Nothing]
+        home <- (</> "dist-newstyle/steam-home") <$> getCurrentDirectory
+        let steam = home </> ".local/share/Steam/steamapps"
+            disk = home </> "other \"disk\""
+        createDirectoryIfMissing True steam >> createDirectoryIfMissing True (disk </> "steamapps")
+        writeFile (steam </> "libraryfolders.vdf") ("\"libraryfolders\"\n{\n\t\"1\"\n\t{\n\t\t\"path\"\t\t" <> show disk <> "\n\t}\n}\n")
+        B.writeFile (steam </> "appmanifest_620.acf") "\"AppState\"\n{\n\t\"appid\"\t\t\"620\"\n\t\"name\"\t\t\"Portal 2\"\n\t\"installdir\"\t\t\"Portal 2\"\n}\n"
+        B.writeFile (disk </> "steamapps/appmanifest_7.acf") "\"AppState\"\n{\n\t\"name\"\t\t\"Caf\195\169 \\\"X\\\"\"\n}\n"
+        bracket (lookupEnv "HOME" <* setEnv "HOME" home) (maybe (unsetEnv "HOME") (setEnv "HOME")) $ \_ ->
+          gamesNamed ["steam_app_620", "steam_app_7", "steam_app_8", "kitty"]
+            `shouldReturn` M.fromList [("steam_app_620", "Portal 2"), ("steam_app_7", "Caf\233 \"X\"")]
       it "are one for each application" $ do
         pageApps (layout (givePage 1 (Just "Firefox") v1)) `shouldBe` M.fromList [(1, "Firefox")]
         pageApps (layout (givePage 2 Nothing v1)) `shouldBe` M.empty

@@ -38,7 +38,7 @@ I wish to strike out in a new direction for supporting Streamdeck, to be more on
 - Drag a key onto another to swap them. Drop a picture file on a key.
 - **Record** keystrokes by pressing them, or the exact keys, for games.
 - Choose the application a page belongs to from those you have open, on every workspace.
-- **Import and Export** all pages, with their pictures if you like, in the Deck menu. You see what imported keys can do before they are in. See "Sharing pages" below.
+- **Import and Export** all pages, with their pictures if you like, in the Deck menu. You see what imported keys can do before they are in, and can add them to your own pages. See "Sharing pages" below.
 - Undo, for everything.
 - "Try It" does what a key does, without a deck. All but keystrokes and text: those would go to PowerDeck itself, which has the focus then.
 
@@ -164,16 +164,16 @@ If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks
 
 Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
 
-| Written | Means |
-|----|----|
-| `ctrl+shift+t` | held together |
-| `ctrl+k,ctrl+c` | one after the other |
-| `a,delay 2,b` | with two seconds between; `delay` alone is half a second |
-| `plus`, `comma` | those two keys |
-| `enter`, `pageup` | keys by name, as are `esc`, `f5`, `left` and `volumeup` |
-| `calc`, `mail`, `undo` | keys only some keyboards have |
-| `super` | a modifier pressed by itself |
-| `key_q` | the key where a US keyboard has its Q, whatever is on it |
+| Written                | Means                                                    |
+|------------------------|----------------------------------------------------------|
+| `ctrl+shift+t`         | held together                                            |
+| `ctrl+k,ctrl+c`        | one after the other                                      |
+| `a,delay 2,b`          | with two seconds between; `delay` alone is half a second |
+| `plus`, `comma`        | those two keys                                           |
+| `enter`, `pageup`      | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
+| `calc`, `mail`, `undo` | keys only some keyboards have                            |
+| `super`                | a modifier pressed by itself                             |
+| `key_q`                | the key where a US keyboard has its Q, whatever is on it |
 
 Keys stay down for as long as you hold the key on the deck, so they repeat as on a keyboard. That goes for one key, or several held together. Those that come one after the other are sent once.
 
@@ -201,6 +201,8 @@ Name a page after an application, or choose the application under the page's nam
 
 Every application with a window open is there to choose, whichever workspace or virtual desktop it is on. Each can have one page.
 
+Games from Steam that run with Proton only say a number, such as `steam_app_2694490`. PowerDeck shows what they are called instead, from the files Steam keeps for each game that is installed. The number is what it saves, so the page works on other computers too.
+
 When it gets the focus, its page comes forward, on the deck and in the window. When it loses the focus, the page from before comes back, unless you have turned the page meanwhile. Going to the PowerDeck window leaves the page as it is, so that you can change it.
 
 A website installed as an app, from Brave or Chrome, is an application of its own, with a name such as `brave-claude.ai__-Default`. The browser's page does not come forward for it, though if you had turned to that page yourself, it stays. You can give the site a page of its own.
@@ -224,18 +226,24 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 
 All in the Deck menu, for another computer or for other people:
 
-| Button | Makes |
-|----|----|
-| Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons |
-| Export | a `.json` file with the pages alone, and where their icons are |
-| Import | takes either, and files exported by streamdeck-ui |
+| Button               | Makes                                                          |
+|----------------------|----------------------------------------------------------------|
+| Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons   |
+| Export               | a `.json` file with the pages alone, and where their icons are |
+| Import               | takes either, and files exported by streamdeck-ui              |
 
 **Only import pages if you trust where they come from.** Their keys can run any command, as you. So before anything is imported, PowerDeck shows every command they can run, every text they can type and every key they can press, also in states that are not on show. Hidden characters are made visible. If there is anything you do not understand, do not import it.
 
 Before you give yours to anyone, look them over too: your commands and texts are in there as they are.
 
-- Each deck gets the pages made for it. If there are only one deck's, and you do not have that deck, they go to the one on show.
-- They replace the pages that deck had. Undo brings those back, and they are also put aside in `settings.before-import.json`, next to PowerDeck's settings.
+You then choose what becomes of the pages you have:
+
+- **Add to My Pages** puts the new ones after yours, which stay as they are. Pages without any keys are left out. A name you already have gets a number, as in "Music (2)". If you have a page for the same application, yours is still the one that comes forward.
+- **Replace My Pages** puts them in place of those you have for the same deck.
+
+Undo brings back what the deck on show had. Before either, all your pages are also put aside in `settings.before-import.json`, next to PowerDeck's settings.
+
+- Each deck gets the pages made for it. If you have none of those decks, added pages go to the one on show. So do those that replace yours, if they are for one deck only.
 - Icons go in a folder of their own in `~/.local/share/powerdeck/icons`. Nothing there is ever replaced.
 - Fonts are not in the file. If one is missing, the default is used.
 
@@ -357,6 +365,9 @@ pages with their pictures in one file, and what they can do.
 
 `Zip`  
 the little of the zip format that takes.
+
+`Steam`  
+what Steam's games are called.
 
 `Autostart`  
 starting at login, by an entry in the desktop's autostart folder.

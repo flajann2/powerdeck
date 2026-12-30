@@ -164,16 +164,16 @@ If `doctor` says the deck refuses messages, unplug it and plug it back in. Decks
 
 Click Record, press the keys, and click Stop. Or write them, as in streamdeck-ui:
 
-| Written                | Means                                                    |
-|------------------------|----------------------------------------------------------|
-| `ctrl+shift+t`         | held together                                            |
-| `ctrl+k,ctrl+c`        | one after the other                                      |
-| `a,delay 2,b`          | with two seconds between; `delay` alone is half a second |
-| `plus`, `comma`        | those two keys                                           |
-| `enter`, `pageup`      | keys by name, as are `esc`, `f5`, `left` and `volumeup`  |
-| `calc`, `mail`, `undo` | keys only some keyboards have                            |
-| `super`                | a modifier pressed by itself                             |
-| `key_q`                | the key where a US keyboard has its Q, whatever is on it |
+| Written | Means |
+|----|----|
+| `ctrl+shift+t` | held together |
+| `ctrl+k,ctrl+c` | one after the other |
+| `a,delay 2,b` | with two seconds between; `delay` alone is half a second |
+| `plus`, `comma` | those two keys |
+| `enter`, `pageup` | keys by name, as are `esc`, `f5`, `left` and `volumeup` |
+| `calc`, `mail`, `undo` | keys only some keyboards have |
+| `super` | a modifier pressed by itself |
+| `key_q` | the key where a US keyboard has its Q, whatever is on it |
 
 Keys stay down for as long as you hold the key on the deck, so they repeat as on a keyboard. That goes for one key, or several held together. Those that come one after the other are sent once.
 
@@ -224,11 +224,11 @@ A website installed as an app, from Brave or Chrome, is an application of its ow
 
 All in the Deck menu, for another computer or for other people:
 
-| Button               | Makes                                                          |
-|----------------------|----------------------------------------------------------------|
-| Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons   |
-| Export               | a `.json` file with the pages alone, and where their icons are |
-| Import               | takes either, and files exported by streamdeck-ui              |
+| Button | Makes |
+|----|----|
+| Export with Pictures | a `.powerdeck` file: every page of every deck, and all icons |
+| Export | a `.json` file with the pages alone, and where their icons are |
+| Import | takes either, and files exported by streamdeck-ui |
 
 **Only import pages if you trust where they come from.** Their keys can run any command, as you. So before anything is imported, PowerDeck shows every command they can run, every text they can type and every key they can press, also in states that are not on show. Hidden characters are made visible. If there is anything you do not understand, do not import it.
 

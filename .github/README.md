@@ -241,6 +241,8 @@ You then choose what becomes of the pages you have:
 - **Add to My Pages** puts the new ones after yours, which stay as they are. Pages without any keys are left out. A name you already have gets a number, as in "Music (2)". If you have a page for the same application, yours is still the one that comes forward.
 - **Replace My Pages** puts them in place of those you have for the same deck.
 
+You can remove any page afterwards, yours or new. The others keep their numbers, so keys still lead where they did. A key that led to a page you removed says that it is missing, and no later page gets that number while a key still leads there.
+
 Undo brings back what the deck on show had. Before either, all your pages are also put aside in `settings.before-import.json`, next to PowerDeck's settings.
 
 - Each deck gets the pages made for it. If you have none of those decks, added pages go to the one on show. So do those that replace yours, if they are for one deck only.

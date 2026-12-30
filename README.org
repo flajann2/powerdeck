@@ -308,6 +308,10 @@
      have a page for the same application, yours is still the one that comes forward.
    + *Replace My Pages* puts them in place of those you have for the same deck.
 
+   You can remove any page afterwards, yours or new. The others keep their numbers, so keys
+   still lead where they did. A key that led to a page you removed says that it is missing,
+   and no later page gets that number while a key still leads there.
+
    Undo brings back what the deck on show had. Before either, all your pages are also put aside
    in =settings.before-import.json=, next to PowerDeck's settings.
 

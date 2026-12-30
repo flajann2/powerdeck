@@ -3,6 +3,7 @@
 ## Not yet released
 
 - Import can add pages to those you have, instead of replacing them. They come after yours, and what leads from one of them to another still does
+- A new page no longer gets the number of a removed one that a key still leads to
 - Games from Steam are shown by their names instead of numbers such as `steam_app_620`. Pages that were named after the number get the name too
 - With plugins, PowerDeck stops at once. The part that listens to them did not notice that it should stop, and was given up on after two seconds
 - The library: a new module Steam, `addIn` in Station, and `follow` there takes all the names that an application goes by

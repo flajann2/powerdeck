@@ -223,7 +223,13 @@ overPages f v = v { layout = (layout v) { pages = f (pages (layout v)) } }
 -- | Adds an empty page with the first free number, and shows it.
 addPage :: View -> View
 addPage v = (overPages (M.insert new M.empty) v) { page = new }
-  where new = until (`M.notMember` pages (layout v)) (+ 1) 1
+  where new = until (`S.notMember` spoken (layout v)) (+ 1) 1
+
+-- | Numbers a new page cannot have: those of the pages there are, and of pages that
+-- have been removed while a key still leads there. It would lead to the new one.
+spoken :: Layout -> S.Set Int
+spoken l = S.union (M.keysSet (pages l)) (S.fromList
+  [n | p <- M.elems (pages l), b <- M.elems p, f <- M.elems (faces b), GoTo n <- actions f])
 
 -- | Removes a page, unless it is the only one. The others keep their numbers,
 -- so buttons that lead to them still do.
@@ -277,7 +283,10 @@ addPages new v = case M.lookupMin arriving of
   where
     l = layout v
     wanted = M.filter (not . M.null) (pages new)
-    numbers = M.fromList (zip (M.keys wanted) [maybe 1 ((+ 1) . fst) (M.lookupMax (pages l)) ..])
+    numbers = M.fromList (zip (M.keys wanted) (filter (`S.notMember` spoken l) [after ..]))
+    after = case M.lookupMax (pages l) of
+      Just (n, _) | n < 1000000 -> n + 1
+      _ -> 1
     renumbered = M.mapKeys (\n -> M.findWithDefault n n numbers) . (`M.intersection` numbers)
     arriving = renumbered (M.map (M.map (\b -> b { faces = M.map leading (faces b) })) wanted)
     leading f = f { actions = mapMaybe lead (actions f) }

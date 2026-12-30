@@ -17,8 +17,9 @@ import Data.IORef
 import Data.List qualified
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
-import Data.Maybe (isNothing)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Set qualified as S
+import Data.Text qualified as T
 import Data.Text (isInfixOf, isSuffixOf, pack)
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (UTCTime (..), fromGregorian)
@@ -483,6 +484,33 @@ main = do
         -- Page 9 was missing there, and must not become one of ours.
         [actions f | p <- M.elems (pages l), b <- M.elems p, f <- M.elems (faces b)] `shouldBe` [[GoTo 6, GoTo 5, Run "x"], [GoTo 6, GoTo 5, Run "x"], []]
         fst (addPages blank (open mine)) `shouldBe` open mine
+      it "still lead where they did, whichever pages are removed afterwards" $ do
+        -- Each page says which it is, and has a key to every page of its file.
+        let file name ns = blank { pages = M.fromList [(n, M.fromList (zip (map Key [0 ..])
+                (says (Run (name <> T.pack (show n))) : [says (GoTo m) | m <- ns]))) | n <- ns] }
+            says a = Button 1 (M.singleton 1 (Face plain [a]))
+            which v n = listToMaybe [t | Just p <- [M.lookup n (pages (layout v))], Just b <- [M.lookup (Key 0) p], f <- M.elems (faces b), Run t <- actions f]
+            -- Where the keys of every page lead now, by what is there.
+            links v = M.fromList [(t, [which v to | b <- M.elems p, f <- M.elems (faces b), GoTo to <- actions f])
+                                 | (n, p) <- M.toList (pages (layout v)), Just t <- [which v n]]
+            both = fst (addPages (file "new" [1 .. 5]) (open (file "old" [1 .. 3])))
+            whole = links both
+        M.keys whole `shouldBe` ["new1", "new2", "new3", "new4", "new5", "old1", "old2", "old3"]
+        whole M.! "new2" `shouldBe` map Just ["new1", "new2", "new3", "new4", "new5"]
+        whole M.! "old3" `shouldBe` map Just ["old1", "old2", "old3"]
+        forM_ (init (Data.List.subsequences (M.keys (pages (layout both))))) $ \gone -> do
+          let v = foldr removePage both gone
+              left = M.keys (links v)
+              expected = M.map (map (>>= \t -> if t `elem` left then Just t else Nothing)) (M.restrictKeys whole (S.fromList left))
+              leadsAsBefore w = M.restrictKeys (links w) (S.fromList left) `shouldBe` expected
+          length left `shouldBe` 8 - length gone
+          leadsAsBefore v
+          -- Nor do pages that come later end up under a number that a key still leads to.
+          let later = addPage (fst (addPages (file "more" [1, 2]) (addPage v)))
+          M.size (pages (layout later)) `shouldBe` 8 - length gone + 4
+          leadsAsBefore later
+          links later M.! "more2" `shouldBe` [Just "more1", Just "more2"]
+          fmap (M.map (links . open)) (decodeSettings (encodeSettings (M.singleton "A" (layout later)))) `shouldBe` Right (M.singleton "A" (links later))
       it "are added to the decks they are for, or else to the one on show" $ do
         let full t = (named t) { pages = M.singleton 1 (M.singleton (Key 0) (Button 1 (M.singleton 1 emptyFace))) }
             add here old new = do

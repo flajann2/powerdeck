@@ -64,6 +64,14 @@ jobs:
         run: |
           cabal build all --enable-tests --project-file=cabal.plugins.project
           cabal test plugins --enable-tests --project-file=cabal.plugins.project --test-show-details=direct
+          t=$(cabal list-bin test:plugins --enable-tests --project-file=cabal.plugins.project)
+          for i in $(seq 12); do (while :; do :; done) & done
+          for same in yes no; do
+            if [ $same = yes ]; then export SAME_SOCKET=1; else unset SAME_SOCKET; fi
+            bad=0; for i in $(seq 30); do TMPDIR=$(mktemp -d) $t > out.txt 2>&1 || { bad=$((bad+1)); grep -E "✘|expected|but got|said:" out.txt; }; done
+            echo "LOOP same=$same failed $bad of 30"
+          done
+          kill $(jobs -p)
 
   # The AUR package, from this commit rather than a release.
   aur:
